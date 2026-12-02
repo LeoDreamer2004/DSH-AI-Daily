@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { registerDashboardRpc } from './dashboard/rpc.js'
 import { installAutomaticRefresh } from './scheduler.js'
-import type { AiDailySettings } from './settings.js'
+import { DEFAULT_ANALYSIS_CONCURRENCY, MAX_ANALYSIS_CONCURRENCY, type AiDailySettings } from './settings.js'
 import { AiDailyService } from './service.js'
 import { DEFAULT_RESEARCH_LIMITS } from './analysis/research.js'
 import { DEFAULT_JIQIZHIXIN_LOOKUP_PAGES } from './sources/jiqizhixin.js'
@@ -81,6 +81,8 @@ export interface Config {
   readonly reasoningEffort?: string
   /** Allow model-selected search and page retrieval during analysis; disabled by default. */
   readonly webSearchEnabled?: boolean
+  /** Maximum articles analyzed concurrently within one publisher batch. */
+  readonly analysisConcurrency?: number
   /** Shared search/fetch attempt budget for each article. */
   readonly maxResearchCalls?: number
   /** Maximum sources returned by one research search. */
@@ -107,13 +109,14 @@ export interface Config {
 
 /** Runtime validation and defaults for plugin configuration. */
 type DefaultConfig = Required<Omit<Config, 'reasoningEffort'>>
-type RuntimeConfig = Omit<DefaultConfig, 'aiera' | 'jiqizhixin' | 'qbitai' | 'modelProvider' | 'model' | 'webSearchEnabled'> & {
+type RuntimeConfig = Omit<DefaultConfig, 'aiera' | 'jiqizhixin' | 'qbitai' | 'modelProvider' | 'model' | 'webSearchEnabled' | 'analysisConcurrency'> & {
   aiera: Volatile<boolean>
   jiqizhixin: Volatile<boolean>
   qbitai: Volatile<boolean>
   modelProvider: Volatile<string>
   model: Volatile<string>
   webSearchEnabled: Volatile<boolean>
+  analysisConcurrency: Volatile<number>
   reasoningEffort: Volatile<string | undefined>
 }
 
@@ -133,6 +136,7 @@ const DEFAULT_CONFIG: DefaultConfig = {
   modelProvider: 'deepseek-official',
   model: 'deepseek-v4-flash',
   webSearchEnabled: false,
+  analysisConcurrency: DEFAULT_ANALYSIS_CONCURRENCY,
   maxResearchCalls: DEFAULT_RESEARCH_LIMITS.maxCalls,
   maxSearchResults: DEFAULT_RESEARCH_LIMITS.maxResults,
   maxResearchChars: DEFAULT_RESEARCH_LIMITS.maxResultChars,
@@ -161,6 +165,8 @@ export const Config = Schema.object({
   model: Schema.string().min(1).default(DEFAULT_CONFIG.model).volatile(),
   reasoningEffort: Schema.string().volatile(),
   webSearchEnabled: Schema.boolean().default(DEFAULT_CONFIG.webSearchEnabled).volatile(),
+  analysisConcurrency: Schema.number().min(1).max(MAX_ANALYSIS_CONCURRENCY).step(1)
+    .default(DEFAULT_CONFIG.analysisConcurrency).volatile(),
   maxResearchCalls: Schema.number().default(DEFAULT_CONFIG.maxResearchCalls),
   maxSearchResults: Schema.number().default(DEFAULT_CONFIG.maxSearchResults),
   maxResearchChars: Schema.number().default(DEFAULT_CONFIG.maxResearchChars),
@@ -215,6 +221,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
       modelProvider: resolved.modelProvider.get(),
       model: resolved.model.get(),
       webSearchEnabled: resolved.webSearchEnabled.get(),
+      analysisConcurrency: resolved.analysisConcurrency.get(),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     }
   }
@@ -228,6 +235,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
     model: _model,
     reasoningEffort: _reasoningEffort,
     webSearchEnabled: _webSearchEnabled,
+    analysisConcurrency: _analysisConcurrency,
     maxResearchCalls,
     maxSearchResults,
     maxResearchChars,
@@ -238,6 +246,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
     modelProvider: initialSettings.modelProvider,
     model: initialSettings.model,
     webSearchEnabled: initialSettings.webSearchEnabled,
+    analysisConcurrency: initialSettings.analysisConcurrency,
     researchLimits: { maxCalls: maxResearchCalls, maxResults: maxSearchResults, maxResultChars: maxResearchChars },
     ...(initialSettings.reasoningEffort === undefined ? {} : { reasoningEffort: initialSettings.reasoningEffort }),
     sourceSettings: {

@@ -153,6 +153,14 @@ export type DailyOperation = 'crawl' | 'summarize' | 'retry-failures' | 'refresh
 /** Observable stage of the currently executing background operation. */
 export type DailyOperationPhase = 'discovering' | 'reading' | 'searching' | 'fetching' | 'analyzing' | 'saving' | 'finalizing'
 
+/** Independent progress for one article being processed in a background queue. */
+export interface DailyArticleProgress {
+  readonly id: ArticleId
+  readonly title: string
+  readonly index: number
+  readonly phase: DailyOperationPhase
+}
+
 /** Read-only progress snapshot for one active background operation. */
 export interface DailyOperationProgress {
   readonly operation: DailyOperation
@@ -163,4 +171,6 @@ export interface DailyOperationProgress {
   readonly currentArticleId?: ArticleId | undefined
   readonly currentArticleIndex?: number | undefined
   readonly currentArticleTitle?: string | undefined
+  /** Independently running articles; absent in older Host responses. */
+  readonly activeArticles?: readonly DailyArticleProgress[] | undefined
 }

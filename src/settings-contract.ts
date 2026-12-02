@@ -21,7 +21,14 @@ export interface AiDailyModelSelection {
 export interface AiDailySettings extends AiDailySourceSettings, AiDailyModelSelection {
   /** Allow the reading model to choose web searches and pages through Harness providers. */
   readonly webSearchEnabled: boolean
+  /** Maximum articles analyzed concurrently within one publisher batch. */
+  readonly analysisConcurrency: number
 }
+
+/** Parallel article count used when the profile has no saved preference. */
+export const DEFAULT_ANALYSIS_CONCURRENCY = 3
+/** Maximum concurrent article count accepted by the plugin configuration. */
+export const MAX_ANALYSIS_CONCURRENCY = 8
 
 /** Default source selection when neither composition nor user settings override it. */
 export const DEFAULT_SOURCE_SETTINGS: AiDailySourceSettings = {

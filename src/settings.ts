@@ -1,12 +1,9 @@
-import {
-  DEFAULT_SOURCE_SETTINGS,
-  type AiDailySettings,
-} from './settings-contract.js'
-
 export {
   AI_DAILY_SETTINGS_NAMESPACE,
   DEFAULT_SOURCE_SETTINGS,
   modelSelectionOf,
+  DEFAULT_ANALYSIS_CONCURRENCY,
+  MAX_ANALYSIS_CONCURRENCY,
   sourceIsEnabled,
   sourceSettingsOf,
   type AiDailyModelSelection,

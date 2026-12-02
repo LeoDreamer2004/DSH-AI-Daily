@@ -6,6 +6,8 @@ import { DEFAULT_RESEARCH_LIMITS, type ArticleResearchLimits, type ResearchActiv
 import { buildDailyDigest, dateInTimeZone, parseCalendarDate } from './digest.js'
 import {
   DEFAULT_SOURCE_SETTINGS,
+  DEFAULT_ANALYSIS_CONCURRENCY,
+  MAX_ANALYSIS_CONCURRENCY,
   modelSelectionOf,
   sourceIsEnabled,
   sourceSettingsOf,
@@ -19,9 +21,11 @@ import { QbitSource } from './sources/qbitai.js'
 import type { ArticleSourceAdapter } from './sources/types.js'
 import type {
   ArticleId,
+  ArticleAnalysis,
   ArticleProcessingFailure,
   ArticleRecord,
   ArticleSource,
+  DailyArticleProgress,
   DailyAnalysisResult,
   DailyCrawlResult,
   DailyDigest,
@@ -53,6 +57,8 @@ export interface AiDailyServiceConfig {
   readonly sourceSettings?: AiDailySourceSettings
   /** Whether new analyses expose model-selected research tools; omitted means disabled. */
   readonly webSearchEnabled?: boolean
+  /** Parallel article limit; omitted uses DEFAULT_ANALYSIS_CONCURRENCY. */
+  readonly analysisConcurrency?: number
   /** Per-article research budget; omitted uses DEFAULT_RESEARCH_LIMITS. */
   readonly researchLimits?: ArticleResearchLimits
 }
@@ -82,6 +88,7 @@ export class AiDailyService {
   private sourceSettings: AiDailySourceSettings
   private modelSelection: AiDailyModelSelection
   private webSearchEnabled: boolean
+  private analysisConcurrency: number
 
   constructor(
     private readonly web: Pick<WebRuntime, 'fetch' | 'search'>,
@@ -95,6 +102,8 @@ export class AiDailyService {
     this.llm = llm
     this.analyzerOverride = analyzer
     this.webSearchEnabled = config.webSearchEnabled ?? false
+    this.analysisConcurrency = config.analysisConcurrency ?? DEFAULT_ANALYSIS_CONCURRENCY
+    this.assertConcurrency(this.analysisConcurrency)
     this.sourceSettings = { ...(config.sourceSettings ?? DEFAULT_SOURCE_SETTINGS) }
     this.modelSelection = {
       modelProvider: config.modelProvider,
@@ -133,9 +142,11 @@ export class AiDailyService {
 
   /** Apply one complete live settings snapshot. */
   setSettings(settings: AiDailySettings): void {
+    this.assertConcurrency(settings.analysisConcurrency)
     this.sourceSettings = sourceSettingsOf(settings)
     this.modelSelection = modelSelectionOf(settings)
     this.webSearchEnabled = settings.webSearchEnabled
+    this.analysisConcurrency = settings.analysisConcurrency
   }
 
   /** Return one durable article record by id. */
@@ -164,7 +175,10 @@ export class AiDailyService {
 
   /** Return a detached snapshot of the active background operation. */
   operationProgress(): DailyOperationProgress | undefined {
-    return this.progress === undefined ? undefined : { ...this.progress }
+    return this.progress === undefined ? undefined : {
+      ...this.progress,
+      activeArticles: this.progress.activeArticles?.map(article => ({ ...article })),
+    }
   }
 
   /** Build a ranked digest for one local calendar date. */
@@ -310,7 +324,6 @@ export class AiDailyService {
   }
 
   private async runReanalysis(id: ArticleId, signal?: AbortSignal): Promise<ArticleRecord> {
-    const analyzer = this.analyzerFor(this.modelSelection)
     const article = this.repository.get(id)
     if (article === undefined || article.status !== 'processed') {
       throw new Error(`ai-daily: processed article '${id}' was not found`)
@@ -321,6 +334,9 @@ export class AiDailyService {
     }
     const startedAt = this.clock().toISOString()
     const operationSignal = this.operationSignal(signal)
+    const analyzer = this.analyzerFor(this.modelSelection, this.webSearchEnabled, phase => {
+      this.setProgress('reanalyze', startedAt, phase, 0, 1, article, 1)
+    })
     this.setProgress('reanalyze', startedAt, 'reading', 0, 1, article, 1)
     this.logger.info(
       `ai-daily: reanalysis started id=${article.id} title=${JSON.stringify(article.title)} url=${article.canonicalUrl}`,
@@ -381,47 +397,106 @@ export class AiDailyService {
     operation: 'refresh' | 'summarize' | 'retry-failures',
     candidates: readonly ArticleRecord[],
     targetDate: string,
-    operationSignal: AbortSignal,
+    parentSignal: AbortSignal,
     startedAt: string,
   ): Promise<DailyAnalysisResult> {
-    const analyzer = this.analyzerFor(this.modelSelection)
+    const workers = new AbortController()
+    const operationSignal = AbortSignal.any([parentSignal, workers.signal])
     operationSignal.throwIfAborted()
     const sourceSettings = this.sourceSettings
+    const selection = this.modelSelection
+    const webSearchEnabled = this.webSearchEnabled
+    const concurrency = this.analysisConcurrency
     const failures: ArticleProcessingFailure[] = []
     let processedCount = 0
+    let completedCount = 0
+    const active = new Map<ArticleId, DailyArticleProgress>()
+    const publish = (): void => {
+      const articles = [...active.values()]
+      const first = articles[0]
+      this.progress = {
+        operation, startedAt, completedArticles: completedCount, totalArticles: candidates.length,
+        phase: first?.phase ?? 'finalizing', activeArticles: articles,
+        ...(first === undefined ? {} : {
+          currentArticleId: first.id, currentArticleTitle: first.title, currentArticleIndex: first.index,
+        }),
+      }
+    }
 
-    for (const [index, article] of candidates.entries()) {
+    const processArticle = async (article: ArticleRecord, index: number): Promise<void> => {
       operationSignal.throwIfAborted()
-      this.setProgress(operation, startedAt, 'reading', index, candidates.length, article, index + 1)
+      const setPhase = (phase: DailyOperationPhase): void => {
+        active.set(article.id, { id: article.id, title: article.title, index: index + 1, phase })
+        publish()
+      }
+      const analyzer = this.analyzerFor(selection, webSearchEnabled, setPhase)
+      setPhase('reading')
       this.logger.info(
         `ai-daily: analyzing article id=${article.id} title=${JSON.stringify(article.title)} url=${article.canonicalUrl}`,
       )
       try {
-        const document = await this.sourceFor(article.source).read(article, operationSignal)
-        const peerNews = this.peerNewsFor(article, sourceSettings)
-        this.logger.info(
-          `ai-daily: attaching ${peerNews.length} same-day article(s) from other publishers for duplicate detection`,
-        )
-        this.setProgress(operation, startedAt, 'analyzing', index, candidates.length, article, index + 1)
-        const analysis = await analyzer.analyze(document, peerNews, operationSignal)
-        this.setProgress(operation, startedAt, 'saving', index, candidates.length, article, index + 1)
+        let analysis: ArticleAnalysis
+        try {
+          const document = await this.sourceFor(article.source).read(article, operationSignal)
+          const peerNews = this.peerNewsFor(article, sourceSettings)
+          this.logger.info(
+            `ai-daily: attaching ${peerNews.length} same-day article(s) from other publishers for duplicate detection`,
+          )
+          operationSignal.throwIfAborted()
+          setPhase('analyzing')
+          analysis = await analyzer.analyze(document, peerNews, operationSignal)
+        } catch (error) {
+          operationSignal.throwIfAborted()
+          const message = this.errorMessage(error)
+          setPhase('saving')
+          await this.repository.markFailed(article.id, message)
+          failures.push({ id: article.id, title: article.title, error: message })
+          this.logger.warn(
+            `ai-daily: article analysis failed id=${article.id} title=${JSON.stringify(article.title)} url=${article.canonicalUrl}: ${message}`,
+          )
+          if (error instanceof Error) this.logger.warn(error)
+          return
+        }
+        operationSignal.throwIfAborted()
+        setPhase('saving')
         await this.repository.markProcessed(article.id, analysis, this.clock())
-        this.setProgress(operation, startedAt, 'saving', index + 1, candidates.length, article, index + 1)
         processedCount++
         this.logger.info(
           `ai-daily: analyzed article id=${article.id} score=${'importanceScore' in analysis ? analysis.importanceScore : 'duplicate'} duplicates=${analysis.duplicateOfArticleIds.length} title=${JSON.stringify(article.title)}`,
         )
-      } catch (error) {
-        operationSignal.throwIfAborted()
-        const message = this.errorMessage(error)
-        this.setProgress(operation, startedAt, 'saving', index, candidates.length, article, index + 1)
-        await this.repository.markFailed(article.id, message)
-        this.setProgress(operation, startedAt, 'saving', index + 1, candidates.length, article, index + 1)
-        failures.push({ id: article.id, title: article.title, error: message })
-        this.logger.warn(
-          `ai-daily: article analysis failed id=${article.id} title=${JSON.stringify(article.title)} url=${article.canonicalUrl}: ${message}`,
-        )
-        if (error instanceof Error) this.logger.warn(error)
+      } finally {
+        active.delete(article.id)
+        completedCount++
+        publish()
+      }
+    }
+
+    // Cross-publisher duplicate targets must be committed before the next publisher starts.
+    const batches = new Map<ArticleSource, { article: ArticleRecord; index: number }[]>()
+    for (const [index, article] of candidates.entries()) {
+      const batch = batches.get(article.source)
+      if (batch === undefined) batches.set(article.source, [{ article, index }])
+      else batch.push({ article, index })
+    }
+    for (const batch of batches.values()) {
+      operationSignal.throwIfAborted()
+      const remaining = batch.values()
+      const worker = async (): Promise<void> => {
+        try {
+          for (const { article, index } of remaining) {
+            await processArticle(article, index)
+          }
+        } catch (error) {
+          workers.abort(error)
+          throw error
+        }
+      }
+      const outcomes = await Promise.allSettled(
+        Array.from({ length: Math.min(concurrency, batch.length) }, worker),
+      )
+      // Storage and progress remain owned until every worker has settled, including on abort.
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') throw outcome.reason
       }
     }
 
@@ -435,8 +510,12 @@ export class AiDailyService {
     return result
   }
 
-  /** Snapshot one route for an entire refresh so one run never mixes providers. */
-  private analyzerFor(selection: AiDailyModelSelection): ArticleAnalysisEngine {
+  /** Create an article-local analyzer from the settings captured for its queue pass. */
+  private analyzerFor(
+    selection: AiDailyModelSelection,
+    webSearchEnabled: boolean,
+    setPhase: (phase: DailyOperationPhase) => void,
+  ): ArticleAnalysisEngine {
     return this.analyzerOverride ?? new LlmArticleAnalyzer(this.llm, {
       provider: selection.modelProvider,
       model: selection.model,
@@ -444,17 +523,17 @@ export class AiDailyService {
       maxOutputTokens: this.config.maxAnalysisTokens,
       timeoutMs: this.config.modelTimeoutMs,
       timeZone: this.config.timeZone,
-    }, this.clock, this.webSearchEnabled ? {
+    }, this.clock, webSearchEnabled ? {
       web: this.web,
       limits: this.config.researchLimits ?? DEFAULT_RESEARCH_LIMITS,
-      onActivity: activity => { this.researchActivity(activity) },
+      onActivity: activity => {
+        setPhase(activity.state === 'started' ? activity.phase : 'analyzing')
+        this.researchActivity(activity)
+      },
     } : undefined)
   }
 
   private researchActivity(activity: ResearchActivity): void {
-    if (this.progress !== undefined) {
-      this.progress = { ...this.progress, phase: activity.state === 'started' ? activity.phase : 'analyzing' }
-    }
     const message = `ai-daily: research ${activity.phase} ${activity.state} target=${JSON.stringify(activity.target)}${activity.detail === undefined ? '' : ` detail=${JSON.stringify(activity.detail)}`}`
     if (activity.state === 'failed') this.logger.warn(message)
     else this.logger.info(message)
@@ -475,6 +554,9 @@ export class AiDailyService {
       startedAt,
       completedArticles,
       totalArticles,
+      activeArticles: currentArticle === undefined ? [] : [{
+        id: currentArticle.id, title: currentArticle.title, index: currentArticleIndex ?? 1, phase,
+      }],
       ...(currentArticle === undefined
         ? {}
         : { currentArticleId: currentArticle.id, currentArticleTitle: currentArticle.title }),
@@ -486,6 +568,12 @@ export class AiDailyService {
     const result = this.operationTail.then(operation)
     this.operationTail = result.then(() => {}, () => {})
     return result
+  }
+
+  private assertConcurrency(value: number): void {
+    if (!Number.isSafeInteger(value) || value < 1 || value > MAX_ANALYSIS_CONCURRENCY) {
+      throw new RangeError(`ai-daily: analysisConcurrency must be an integer from 1 through ${MAX_ANALYSIS_CONCURRENCY}`)
+    }
   }
 
   private async discoverArticles(

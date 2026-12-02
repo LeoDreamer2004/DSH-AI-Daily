@@ -42,6 +42,11 @@ describe('AI Daily plugin lifecycle', () => {
     const fiber = await ctx.plugin(plugin, { automaticRefresh: false })
     const searchSetting = plugin.Config.dict?.webSearchEnabled
     expect(searchSetting?.meta.default).toBe(false)
+    const concurrencySetting = plugin.Config.dict?.analysisConcurrency
+    expect(concurrencySetting?.meta.default).toBe(3)
+    for (const invalid of [0, -1, 1.5, 9, Infinity, NaN]) {
+      expect(() => concurrencySetting?.(invalid)).toThrow()
+    }
 
     expect(ctx.aiDaily.dailyDigest('2026-09-06').articles).toEqual([])
     expect(configureSettings.mock.calls[0]?.[0]).toEqual({ auto: false })

@@ -13,7 +13,7 @@ const config: AiDailyServiceConfig = {
   modelProvider: 'test', model: 'test', maxAnalysisTokens: 500, modelTimeoutMs: 5000,
   maxArticlesPerRefresh: 2, timeZone: 'UTC', sourceSettings: { aiera: true, jiqizhixin: false, qbitai: false },
 }
-const settings = { aiera: true, jiqizhixin: false, qbitai: false, modelProvider: 'test', model: 'test', webSearchEnabled: true }
+const settings = { aiera: true, jiqizhixin: false, qbitai: false, modelProvider: 'test', model: 'test', webSearchEnabled: true, analysisConcurrency: 3 }
 const answer = JSON.stringify({
   category: 'latest-papers', duplicateOfArticleIds: [], summary: 'Research summary.',
   detailedSummary: '## Result\n\nEvidence from [the paper](https://primary.example/paper).',
@@ -56,6 +56,53 @@ async function fixture() {
 }
 
 describe('research in the article processing pipeline', () => {
+  it('keeps concurrent research progress and tool histories attached to their own articles', async () => {
+    const run = await fixture()
+    const searches = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    let searchIndex = 0
+    const resultGate = Promise.withResolvers<void>()
+    run.search.mockImplementation(async () => {
+      const gate = searches[searchIndex++]
+      if (gate === undefined) throw new Error('Unexpected extra search')
+      await gate.promise
+      return { sources: [{ url: 'https://primary.example/paper', title: 'Evidence', snippet: 'Research evidence.' }], truncated: false }
+    })
+    const originalFetch = run.fetch.getMockImplementation()!
+    run.fetch.mockImplementation(async (request, signal) => {
+      if (request.url === 'https://primary.example/paper') await resultGate.promise
+      return originalFetch(request, signal)
+    })
+    let task: Promise<unknown> | undefined
+    try {
+      run.service.setSettings({ ...settings, analysisConcurrency: 2 })
+      await run.service.crawl()
+      await run.repository.registerDiscovered([{
+        source: 'aiera', title: 'Parallel research article', publishedAt: '2026-09-05T04:00:00Z',
+        url: 'https://aiera.com.cn/parallel', canonicalUrl: 'https://aiera.com.cn/parallel',
+      }])
+      task = run.service.summarize()
+      await vi.waitFor(() => { expect(run.search).toHaveBeenCalledTimes(2) })
+      const before = run.service.operationProgress()!.activeArticles!
+      expect(before.map(article => article.phase)).toEqual(['searching', 'searching'])
+      searches[0]!.resolve()
+      await vi.waitFor(() => {
+        expect(run.service.operationProgress()?.activeArticles?.map(article => article.phase)).toEqual(['fetching', 'searching'])
+      })
+      const partial = run.service.operationProgress()!.activeArticles!
+      expect(partial.map(article => article.id)).toEqual(before.map(article => article.id))
+      searches[1]!.resolve()
+      resultGate.resolve()
+      await expect(task).resolves.toMatchObject({ processedCount: 2, failedCount: 0 })
+      expect(run.search).toHaveBeenCalledTimes(2)
+      expect(run.requests).toHaveLength(6)
+      expect(run.requests.map(request => request.messages.length).sort()).toEqual([1, 1, 3, 3, 5, 5])
+    } finally {
+      for (const gate of searches) gate.resolve()
+      resultGate.resolve()
+      try { await task } finally { await run.service.close() }
+    }
+  })
+
   it('aborts pending research and settles it before closing storage', async () => {
     const run = await fixture()
     let entered!: () => void

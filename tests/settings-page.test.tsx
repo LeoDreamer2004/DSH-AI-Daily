@@ -19,7 +19,7 @@ describe('AI Daily settings page', () => {
     const store = createSnapshotStore<SettingsPageState>({
       status: 'ready',
       settings: {
-        webSearchEnabled: false,
+        webSearchEnabled: false, analysisConcurrency: 3,
         aiera: true,
         jiqizhixin: true,
         qbitai: true,
@@ -56,6 +56,7 @@ describe('AI Daily settings page', () => {
     const setSourceEnabled = vi.fn()
     const selectModel = vi.fn()
     const setWebSearchEnabled = vi.fn()
+    const setAnalysisConcurrency = vi.fn()
     const props = {
       close: vi.fn(),
       useAiDailySettings,
@@ -63,6 +64,7 @@ describe('AI Daily settings page', () => {
       setSourceEnabled,
       selectModel,
       setWebSearchEnabled,
+      setAnalysisConcurrency,
       t: translate,
     } as unknown as ComponentProps<typeof SettingsPage>
 
@@ -89,6 +91,10 @@ describe('AI Daily settings page', () => {
     fireEvent.click(researchSwitch)
     expect(setWebSearchEnabled).toHaveBeenCalledWith(true)
     expect(screen.getByText(/可能产生搜索费用/)).toBeTruthy()
+    const concurrency = screen.getByRole('combobox', { name: '并行总结数量' })
+    expect((concurrency as HTMLSelectElement).value).toBe('3')
+    fireEvent.change(concurrency, { target: { value: '5' } })
+    expect(setAnalysisConcurrency).toHaveBeenCalledWith(5)
 
     fireEvent.change(modelSelect, {
       target: { value: JSON.stringify(['openai-news', 'gpt-news']) },

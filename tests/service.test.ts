@@ -404,7 +404,7 @@ describe('AiDailyService refresh pipeline', () => {
     expect(fetchCount).toBe(0)
 
     service.setSettings({
-      webSearchEnabled: false,
+      webSearchEnabled: false, analysisConcurrency: 3,
       aiera: true,
       jiqizhixin: false,
       qbitai: false,
@@ -421,7 +421,7 @@ describe('AiDailyService refresh pipeline', () => {
     expect(service.listQueuedArticles('2026-09-04')).toHaveLength(1)
 
     service.setSettings({
-      webSearchEnabled: false,
+      webSearchEnabled: false, analysisConcurrency: 3,
       aiera: false,
       jiqizhixin: false,
       qbitai: false,
@@ -430,7 +430,7 @@ describe('AiDailyService refresh pipeline', () => {
     })
     expect(service.listQueuedArticles()).toHaveLength(0)
     service.setSettings({
-      webSearchEnabled: false,
+      webSearchEnabled: false, analysisConcurrency: 3,
       aiera: true,
       jiqizhixin: false,
       qbitai: true,
@@ -568,7 +568,7 @@ describe('AiDailyService refresh pipeline', () => {
     await service.close()
   })
 
-  it('serializes articles within a bulk failed-article retry', async () => {
+  it('serializes a bulk failed-article retry when concurrency is one', async () => {
     const html = await readFile(articleFixtureUrl, 'utf8')
     const repository = new ArticleRepository(new MemoryArticleTable())
     const registration = await repository.registerDiscovered([{
@@ -603,6 +603,7 @@ describe('AiDailyService refresh pipeline', () => {
       maxAnalysisTokens: 500,
       modelTimeoutMs: 5_000,
       maxArticlesPerRefresh: 2,
+      analysisConcurrency: 1,
       timeZone: 'UTC',
     }, {
       analyze: async article => {

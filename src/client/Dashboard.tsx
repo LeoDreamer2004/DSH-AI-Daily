@@ -27,7 +27,7 @@ import type {
   DashboardDuplicateTarget,
   DashboardQueueItem,
 } from '../dashboard/types.js'
-import type { ArticleCategory, ArticleSource } from '../types.js'
+import type { ArticleCategory, ArticleSource, DailyOperationPhase } from '../types.js'
 import type { DashboardInjected, DashboardState } from './controller.js'
 import { NS } from './locales.js'
 import { NewsIcon } from './NewsIcon.js'
@@ -431,8 +431,7 @@ function LibraryPanel({ state, actions, t }: {
   )
 }
 
-function queueProgressLabel(state: DashboardState, t: TranslateNS<typeof NS>): string {
-  const phase = state.progress?.phase
+function queueProgressLabel(phase: DailyOperationPhase | undefined, t: TranslateNS<typeof NS>): string {
   if (phase === 'reading') return t('queue.phase.reading')
   if (phase === 'searching') return t('queue.phase.searching')
   if (phase === 'fetching') return t('queue.phase.fetching')
@@ -446,7 +445,11 @@ function QueueRow({ article, state, t }: {
   readonly state: DashboardState
   readonly t: TranslateNS<typeof NS>
 }) {
-  const active = state.progress?.currentArticleId === article.id
+  const progress = state.progress
+  const phase = progress?.activeArticles === undefined
+    ? progress?.currentArticleId === article.id ? progress.phase : undefined
+    : progress.activeArticles.find(entry => entry.id === article.id)?.phase
+  const active = phase !== undefined
   const queued = (
     (state.operation === 'summarize' && article.status === 'pending')
     || (state.operation === 'retry-failures' && article.status === 'failed')
@@ -458,7 +461,7 @@ function QueueRow({ article, state, t }: {
         <span className={clsx(css.queueState, article.status === 'failed' && !active && css.queueStateFailed)}>
           {active ? <span className={css.queueWave} aria-hidden="true"><i /><i /><i /></span> : null}
           {active
-            ? queueProgressLabel(state, t)
+            ? queueProgressLabel(phase, t)
             : queued
               ? t('queue.status.queued')
               : t(article.status === 'failed' ? 'queue.status.failed' : 'queue.status.pending')}

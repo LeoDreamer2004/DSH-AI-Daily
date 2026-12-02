@@ -110,6 +110,12 @@ const progressSchema = z.object({
   currentArticleId: articleIdSchema.optional(),
   currentArticleIndex: z.number().int().min(1).optional(),
   currentArticleTitle: z.string().optional(),
+  activeArticles: z.array(z.object({
+    id: articleIdSchema,
+    title: z.string(),
+    index: z.number().int().min(1),
+    phase: z.enum(['discovering', 'reading', 'searching', 'fetching', 'analyzing', 'saving', 'finalizing']),
+  }).strict()).optional(),
 }).strict()
 const operationStatusSchema = z.object({
   progress: progressSchema.nullable(),

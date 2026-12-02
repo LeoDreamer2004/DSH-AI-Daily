@@ -23,6 +23,7 @@ export interface SettingsPageInjected {
   readonly loadCatalog: () => void
   readonly setSourceEnabled: (source: ArticleSource, enabled: boolean) => void
   readonly setWebSearchEnabled: (enabled: boolean) => void
+  readonly setAnalysisConcurrency: (count: number) => void
   readonly selectModel: (selection: ModelSelection) => void
 }
 
@@ -54,6 +55,15 @@ export class SettingsPageController {
     return {
       hooks: { aiDailySettings: this.store },
       loadCatalog: () => { void this.loadCatalog() },
+      setAnalysisConcurrency: (count) => {
+        const current = this.currentSettings()
+        if (current === undefined) return
+        void this.write(
+          { ...current, analysisConcurrency: count },
+          () => this.scope.set('analysisConcurrency', count),
+          settings => settings.analysisConcurrency === count,
+        )
+      },
       setWebSearchEnabled: (enabled) => {
         const current = this.currentSettings()
         if (current === undefined) return

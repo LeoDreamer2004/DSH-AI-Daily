@@ -259,6 +259,7 @@ describe('DashboardController background requests', () => {
                   currentArticleId: activeId,
                   currentArticleIndex: 2,
                   currentArticleTitle: 'Article still being analyzed',
+                  activeArticles: [{ id: activeId, title: 'Article still being analyzed', index: 2, phase: 'analyzing' }],
                 },
                 snapshot: liveSnapshot,
               },

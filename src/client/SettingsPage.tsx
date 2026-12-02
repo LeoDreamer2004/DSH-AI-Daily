@@ -4,6 +4,7 @@ import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ArticleSource } from '../types.js'
+import { MAX_ANALYSIS_CONCURRENCY } from '../settings-contract.js'
 import type { SettingsPageInjected } from './settings-page-controller.js'
 import { NS } from './locales.js'
 import css from './SettingsPage.module.css'
@@ -31,7 +32,7 @@ function modelKey(provider: string, model: string): string {
 
 /** Render AI Daily preferences as a first-class Harness settings page. */
 export function SettingsPage(props: SettingsPageProps) {
-  const { loadCatalog, selectModel, setSourceEnabled, setWebSearchEnabled, t } = props
+  const { loadCatalog, selectModel, setSourceEnabled, setWebSearchEnabled, setAnalysisConcurrency, t } = props
   const state = props.useAiDailySettings(snapshot => snapshot)
   const pageTitleId = useId()
   const sourceLegendId = useId()
@@ -39,6 +40,8 @@ export function SettingsPage(props: SettingsPageProps) {
   const effortLabelId = useId()
   const researchLabelId = useId()
   const researchDescriptionId = useId()
+  const concurrencyLabelId = useId()
+  const concurrencyDescriptionId = useId()
 
   useEffect(() => { loadCatalog() }, [loadCatalog])
 
@@ -121,6 +124,25 @@ export function SettingsPage(props: SettingsPageProps) {
       <section className={css.card} aria-labelledby={modelLabelId}>
         <div className={css.cardHeader}>
           <h3 id={modelLabelId}>{t('settings.model.title')}</h3>
+        </div>
+        <div className={css.researchRow}>
+          <span className={css.sourceCopy}>
+            <strong id={concurrencyLabelId}>{t('settings.concurrency.title')}</strong>
+            <small id={concurrencyDescriptionId}>{t('settings.concurrency.description')}</small>
+          </span>
+          <label className={css.field}>
+            <select
+              aria-labelledby={concurrencyLabelId}
+              aria-describedby={concurrencyDescriptionId}
+              value={settings?.analysisConcurrency ?? ''}
+              disabled={controlsDisabled}
+              onChange={event => { setAnalysisConcurrency(Number(event.currentTarget.value)) }}
+            >
+              {Array.from({ length: MAX_ANALYSIS_CONCURRENCY }, (_, index) => index + 1).map(count => (
+                <option value={count} key={count}>{count}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className={css.researchRow}>
           <span className={css.sourceCopy}>

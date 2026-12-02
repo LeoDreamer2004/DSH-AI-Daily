@@ -120,8 +120,10 @@ describe('AI Daily dashboard queue', () => {
     expect(retryFailures).toHaveBeenCalledWith('2026-09-07')
   })
 
-  it('renders model progress inside the active queue article', () => {
+  it('renders independent progress inside multiple active queue articles', () => {
     const activeId = 'c'.repeat(64) as ArticleId
+    const searchingId = 'd'.repeat(64) as ArticleId
+    const waitingId = 'e'.repeat(64) as ArticleId
     renderDashboard({
       open: true,
       operation: 'summarize',
@@ -130,10 +132,14 @@ describe('AI Daily dashboard queue', () => {
         phase: 'analyzing',
         startedAt: '2026-09-07T01:00:00.000Z',
         completedArticles: 0,
-        totalArticles: 1,
+        totalArticles: 3,
         currentArticleId: activeId,
         currentArticleIndex: 1,
         currentArticleTitle: 'Active article',
+        activeArticles: [
+          { id: activeId, title: 'Active article', index: 1, phase: 'analyzing' },
+          { id: searchingId, title: 'Searching article', index: 2, phase: 'searching' },
+        ],
       },
       snapshot: {
         ...emptySnapshot(),
@@ -143,14 +149,22 @@ describe('AI Daily dashboard queue', () => {
           title: 'Active article',
           url: 'https://www.jiqizhixin.com/articles/active',
           status: 'pending',
+        }, {
+          id: searchingId, source: 'jiqizhixin', title: 'Searching article',
+          url: 'https://www.jiqizhixin.com/articles/searching', status: 'pending',
+        }, {
+          id: waitingId, source: 'qbitai', title: 'Waiting article',
+          url: 'https://www.qbitai.com/waiting', status: 'pending',
         }],
-        totalQueued: 1,
+        totalQueued: 3,
       },
     })
 
     const row = screen.getByText('Active article').closest('li')
     expect(row?.textContent).toContain('正在请求模型总结')
     expect(row?.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.getByText('Searching article').closest('li')?.textContent).toContain('正在搜索核验资料')
+    expect(screen.getByText('Waiting article').closest('li')?.textContent).toContain('等待处理')
     expect((screen.getByLabelText('日报日期') as HTMLInputElement).disabled).toBe(false)
   })
 })
