@@ -5,7 +5,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepse
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ArticleSource } from '../types.js'
 import { MAX_ANALYSIS_CONCURRENCY } from '../settings-contract.js'
-import type { SettingsPageInjected } from './settings-page-controller.js'
+import type { SettingsPageInjected, SettingsPageState } from './settings-page-controller.js'
 import { NS } from './locales.js'
 import css from './SettingsPage.module.css'
 
@@ -30,6 +30,18 @@ function modelKey(provider: string, model: string): string {
   return JSON.stringify([provider, model])
 }
 
+function tokenFeedback(state: SettingsPageState['jiqizhixin'], t: TranslateNS<typeof NS>): string {
+  if (state?.error === 'TOKEN_REQUIRED') return t('settings.token.required')
+  if (state?.error === 'UNAUTHORIZED') return t('settings.token.unauthorized')
+  if (state?.error === 'RATE_LIMITED') return t('settings.token.rateLimited')
+  if (state?.error === 'SAVE_FAILED') return t('settings.saveFailed')
+  if (state?.error !== undefined) return t('settings.token.failed')
+  if (state?.result !== undefined) return t('settings.token.success', {
+    count: state.result.articleCount, skipped: state.result.skippedPreviewCount,
+  }) + (state.result.cached ? ` · ${t('settings.token.cached')}` : '')
+  return t('settings.token.help')
+}
+
 /** Render AI Daily preferences as a first-class Harness settings page. */
 export function SettingsPage(props: SettingsPageProps) {
   const { loadCatalog, selectModel, setSourceEnabled, setWebSearchEnabled, setAnalysisConcurrency, t } = props
@@ -42,8 +54,11 @@ export function SettingsPage(props: SettingsPageProps) {
   const researchDescriptionId = useId()
   const concurrencyLabelId = useId()
   const concurrencyDescriptionId = useId()
+  const tokenLabelId = useId()
+  const tokenFeedbackId = useId()
 
   useEffect(() => { loadCatalog() }, [loadCatalog])
+  useEffect(() => { props.loadJiqizhixinStatus() }, [props.loadJiqizhixinStatus])
 
   const choices = useMemo(() => state.catalog?.groups.flatMap(group => group.models.map(model => ({
     key: modelKey(group.id, model.id),
@@ -99,10 +114,47 @@ export function SettingsPage(props: SettingsPageProps) {
             return (
               <div className={css.source} key={source}>
                 <span className={css.rank} aria-hidden="true">{index + 1}</span>
-                <span className={css.sourceCopy}>
+                <div className={css.sourceCopy}>
                   <strong>{label}</strong>
                   <small>{sourceDescription(source, t)}</small>
-                </span>
+                  {source === 'jiqizhixin' ? (
+                    <div className={css.tokenField}>
+                      <div className={css.tokenControls}>
+                        <input
+                          id={tokenLabelId}
+                          type="password"
+                          className={css.tokenInput}
+                          aria-label={t('settings.token.label')}
+                          aria-describedby={tokenFeedbackId}
+                          autoComplete="new-password"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          maxLength={512}
+                          value={state.jiqizhixin?.draft ?? ''}
+                          placeholder={t(state.jiqizhixin?.configured ? 'settings.token.saved' : 'settings.token.placeholder')}
+                          disabled={controlsDisabled || state.jiqizhixin?.running}
+                          onChange={event => { props.setJiqizhixinTokenDraft(event.currentTarget.value) }}
+                          onBlur={props.saveJiqizhixinToken}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter') { event.preventDefault(); props.testJiqizhixin() }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className={css.reload}
+                          disabled={controlsDisabled || state.jiqizhixin?.running}
+                          onClick={props.testJiqizhixin}
+                        >{t(state.jiqizhixin?.running ? 'settings.token.testing' : 'settings.token.test')}</button>
+                      </div>
+                      <small
+                        id={tokenFeedbackId}
+                        className={css.tokenFeedback}
+                        data-error={state.jiqizhixin?.error === undefined ? undefined : 'true'}
+                        aria-live="polite"
+                      >{tokenFeedback(state.jiqizhixin, t)}</small>
+                    </div>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   role="switch"

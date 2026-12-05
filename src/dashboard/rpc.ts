@@ -8,6 +8,7 @@ import {
 import { z } from 'zod'
 import { parseCalendarDate } from '../digest.js'
 import type { AiDailyService } from '../service.js'
+import { JiqizhixinSourceError } from '../sources/jiqizhixin.js'
 import type { ArticleId, ArticleRecord } from '../types.js'
 import {
   AI_DAILY_RPC_ENDPOINTS,
@@ -177,6 +178,9 @@ function failure(error: unknown): {
     }
   }
   const message = error instanceof Error ? error.message : String(error)
+  if (error instanceof JiqizhixinSourceError) {
+    return { ok: false, error: { code: error.code, message, details: {} } }
+  }
   return {
     ok: false,
     error: { code: 'ai-daily/internal', message: message || 'AI Daily request failed', details: {} },
@@ -186,6 +190,12 @@ function failure(error: unknown): {
 function dashboardHandler(service: AiDailyService): DashboardHandler {
   return async (endpoint, payload, signal) => {
     try {
+      if (endpoint === 'jiqizhixin-status' || endpoint === 'test-jiqizhixin') {
+        z.object({}).strict().parse(payload)
+        return { ok: true, value: endpoint === 'jiqizhixin-status'
+          ? service.jiqizhixinStatus()
+          : await service.testJiqizhixin(signal) }
+      }
       if (endpoint === 'snapshot') {
         const request = snapshotRequestSchema.parse(payload)
         return { ok: true, value: snapshot(service, request) }

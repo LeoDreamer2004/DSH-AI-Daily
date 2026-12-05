@@ -34,6 +34,10 @@ describe('ArticleRepository', () => {
     expect(reopened.get(id)?.sourceArticleId).toBe('machine-heart-id')
     expect(articleRecordSchema.safeParse(reopened.get(id)).success).toBe(true)
     expect(articleRecordSchema.safeParse(registered.added[0]).success).toBe(true)
+    await repository.registerDiscovered([{ ...legacy, sourceContent: 'Complete RSS article body.' }])
+    expect(repository.get(id)).toMatchObject({ id, status: 'failed', sourceContent: 'Complete RSS article body.' })
+    await repository.registerDiscovered([legacy])
+    expect(repository.get(id)?.sourceContent).toBe('Complete RSS article body.')
   })
 
   it('deduplicates canonical URLs and refreshes metadata without resetting state', async () => {

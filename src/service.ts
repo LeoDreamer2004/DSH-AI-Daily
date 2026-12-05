@@ -16,7 +16,7 @@ import {
   type AiDailySourceSettings,
 } from './settings.js'
 import { AieraSource } from './sources/aiera.js'
-import { JiqizhixinSource } from './sources/jiqizhixin.js'
+import { DEFAULT_JIQIZHIXIN_CACHE_MS, JiqizhixinSource, type JiqizhixinTestResult } from './sources/jiqizhixin.js'
 import { QbitSource } from './sources/qbitai.js'
 import type { ArticleSourceAdapter } from './sources/types.js'
 import type {
@@ -41,8 +41,9 @@ import { ArticleRepository } from './storage/repository.js'
 /** Resolved runtime configuration for all enabled article sources. */
 export interface AiDailyServiceConfig {
   readonly aieraFeedUrl: string
-  readonly jiqizhixinApiUrl?: string
-  readonly jiqizhixinLookupPages?: number
+  readonly jiqizhixinToken?: string
+  /** Minimum interval between RSS requests; omitted uses the official free-tier interval. */
+  readonly jiqizhixinCacheMs?: number
   readonly qbitFeedUrl?: string
   readonly maxFeedItems: number
   readonly maxArticleChars: number
@@ -79,6 +80,7 @@ const SILENT_LOGGER: AiDailyLogger = {
 /** Discovery, model-analysis, and digest service consumed by AI Daily tools. */
 export class AiDailyService {
   private readonly sources: ReadonlyMap<ArticleSource, ArticleSourceAdapter>
+  private readonly machineHeart: JiqizhixinSource
   private readonly analyzerOverride: ArticleAnalysisEngine | undefined
   private readonly llm: Pick<LlmRuntime, 'stream'>
   private readonly lifecycle = new AbortController()
@@ -116,15 +118,14 @@ export class AiDailyService {
       maxArticleChars: config.maxArticleChars,
       requestTimeoutMs: config.requestTimeoutMs,
     })]
-    if (config.jiqizhixinApiUrl !== undefined) {
-      sources.push(new JiqizhixinSource(this.web, {
-        listUrl: config.jiqizhixinApiUrl,
-        ...(config.jiqizhixinLookupPages === undefined ? {} : { maxLookupPages: config.jiqizhixinLookupPages }),
-        maxItems: config.maxFeedItems,
-        maxArticleChars: config.maxArticleChars,
-        requestTimeoutMs: config.requestTimeoutMs,
-      }))
-    }
+    this.machineHeart = new JiqizhixinSource(this.web, {
+      maxItems: config.maxFeedItems,
+      maxArticleChars: config.maxArticleChars,
+      requestTimeoutMs: config.requestTimeoutMs,
+      cacheMs: config.jiqizhixinCacheMs ?? DEFAULT_JIQIZHIXIN_CACHE_MS,
+    }, repository)
+    this.machineHeart.setToken(config.jiqizhixinToken ?? '')
+    sources.push(this.machineHeart)
     if (config.qbitFeedUrl !== undefined) {
       sources.push(new QbitSource(this.web, {
         feedUrl: config.qbitFeedUrl,
@@ -147,6 +148,22 @@ export class AiDailyService {
     this.modelSelection = modelSelectionOf(settings)
     this.webSearchEnabled = settings.webSearchEnabled
     this.analysisConcurrency = settings.analysisConcurrency
+    this.machineHeart.setToken(settings.jiqizhixinToken ?? '')
+  }
+
+  /** @returns Credential presence without revealing the saved token or using RSS quota. */
+  jiqizhixinStatus(): { readonly configured: boolean } {
+    return { configured: this.machineHeart.hasToken() }
+  }
+
+  /**
+   * Test saved RSS credentials, reusing cached results and serializing against source crawls.
+   * @param signal - Caller cancellation; omission keeps the service lifecycle signal active.
+   * @returns RSS counts and freshness metadata without creating articles or model requests.
+   */
+  testJiqizhixin(signal?: AbortSignal): Promise<JiqizhixinTestResult> {
+    if (this.closeTask !== undefined) return Promise.reject(new Error('ai-daily service is closed'))
+    return this.enqueue(() => this.machineHeart.test(this.operationSignal(signal)))
   }
 
   /** Return one durable article record by id. */

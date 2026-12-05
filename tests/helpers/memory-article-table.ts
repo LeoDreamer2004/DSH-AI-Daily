@@ -2,43 +2,43 @@ import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { ArticleId, ArticleRecord } from '../../src/types.js'
 
 /** In-memory KvTable test double with synchronous reads and durable-style writes. */
-export class MemoryArticleTable implements KvTable<ArticleId, ArticleRecord> {
-  private readonly records = new Map<ArticleId, ArticleRecord>()
+export class MemoryKvTable<K extends string, V> implements KvTable<K, V> {
+  private readonly records = new Map<K, V>()
 
   get size(): number {
     return this.records.size
   }
 
-  get(key: ArticleId): ArticleRecord | undefined {
+  get(key: K): V | undefined {
     return this.records.get(key)
   }
 
-  entries(): IterableIterator<[ArticleId, ArticleRecord]> {
+  entries(): IterableIterator<[K, V]> {
     return new Map(this.records).entries()
   }
 
-  keys(): IterableIterator<ArticleId> {
+  keys(): IterableIterator<K> {
     return new Map(this.records).keys()
   }
 
-  async put(key: ArticleId, value: ArticleRecord): Promise<void> {
+  async put(key: K, value: V): Promise<void> {
     this.records.set(key, value)
   }
 
-  async delete(key: ArticleId): Promise<boolean> {
+  async delete(key: K): Promise<boolean> {
     return this.records.delete(key)
   }
 
-  async deleteMany(keys: readonly ArticleId[]): Promise<number> {
+  async deleteMany(keys: readonly K[]): Promise<number> {
     let deleted = 0
     for (const key of keys) if (this.records.delete(key)) deleted++
     return deleted
   }
 
   async update(
-    key: ArticleId,
-    transform: (current: ArticleRecord) => ArticleRecord,
-  ): Promise<ArticleRecord> {
+    key: K,
+    transform: (current: V) => V,
+  ): Promise<V> {
     const current = this.records.get(key)
     if (current === undefined) throw new Error(`missing article '${key}'`)
     const next = transform(current)
@@ -46,3 +46,6 @@ export class MemoryArticleTable implements KvTable<ArticleId, ArticleRecord> {
     return next
   }
 }
+
+/** Article-typed specialization used by the existing repository fixtures. */
+export class MemoryArticleTable extends MemoryKvTable<ArticleId, ArticleRecord> {}

@@ -1,3 +1,5 @@
+import type { JiqizhixinSourceErrorCode } from './sources/jiqizhixin-contract.js'
+
 /** Supported media sources. */
 export type ArticleSource = 'aiera' | 'jiqizhixin' | 'qbitai'
 
@@ -20,6 +22,16 @@ export interface DiscoveredArticle {
   readonly excerpt?: string | undefined
   /** Publisher's API identifier; absent in repositories created before source IDs were retained. */
   readonly sourceArticleId?: string | undefined
+  /** Complete normalized RSS body; absent for records discovered before authorized RSS support. */
+  readonly sourceContent?: string | undefined
+}
+
+/** Last authorized feed attempt, persisted without its token to avoid repeated quota use after restart. */
+export interface JiqizhixinFeedCache {
+  readonly fingerprint: string
+  readonly attemptedAt: number
+  readonly xml?: string | undefined
+  readonly failure?: { readonly code: JiqizhixinSourceErrorCode; readonly message: string } | undefined
 }
 
 /** Plain-text article body prepared for model consumption. */

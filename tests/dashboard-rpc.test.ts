@@ -12,6 +12,7 @@ import {
 } from '../src/dashboard/protocol.js'
 import { registerDashboardRpc } from '../src/dashboard/rpc.js'
 import type { AiDailyService } from '../src/service.js'
+import { JiqizhixinSourceError } from '../src/sources/jiqizhixin.js'
 import type { ArticleId, ArticleRecord, DailyDigest } from '../src/types.js'
 
 const articleId = 'a'.repeat(64) as ArticleId
@@ -135,6 +136,25 @@ function install(service: AiDailyService) {
 }
 
 describe('AI Daily dashboard RPC', () => {
+  it('tests only saved credentials and returns typed source errors without article or token data', async () => {
+    const testJiqizhixin = vi.fn(async (_signal?: AbortSignal) => ({
+      articleCount: 2, skippedPreviewCount: 1, cached: true, fetchedAt: '2026-12-05T10:00:00Z',
+    }))
+    const installed = install({ jiqizhixinStatus: () => ({ configured: true }), testJiqizhixin } as Pick<AiDailyService, 'jiqizhixinStatus' | 'testJiqizhixin'> as AiDailyService)
+    const { handler, fiber } = await installed.handler()
+    try {
+      const signal = new AbortController().signal
+      await expect(handler('jiqizhixin-status', {}, signal)).resolves.toMatchObject({ ok: true, value: { configured: true } })
+      expect(testJiqizhixin).not.toHaveBeenCalled()
+      await expect(handler('test-jiqizhixin', {}, signal)).resolves.toMatchObject({ ok: true, value: { cached: true, articleCount: 2 } })
+      expect(testJiqizhixin).toHaveBeenCalledWith(expect.any(AbortSignal))
+      await expect(handler('test-jiqizhixin', { token: 'unexpected-token' }, signal)).resolves.toMatchObject({ ok: false, error: { code: 'ai-daily/invalid-request' } })
+      expect(testJiqizhixin).toHaveBeenCalledOnce()
+      testJiqizhixin.mockRejectedValueOnce(new JiqizhixinSourceError('RATE_LIMITED', 'Wait for the official quota to reset'))
+      await expect(handler('test-jiqizhixin', {}, signal)).resolves.toMatchObject({ ok: false, error: { code: 'RATE_LIMITED' } })
+    } finally { await fiber.dispose(); await installed.ctx.fiber.dispose() }
+  })
+
   it('exposes the durable queue and separate crawl and analysis operations', async () => {
     const crawl = vi.fn(async () => ({ discoveredCount: 2, existingCount: 1 }))
     const summarize = vi.fn(async () => ({

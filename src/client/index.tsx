@@ -25,6 +25,7 @@ export function apply(ctx: ClientContext): void {
   const settings = new SettingsPageController(
     ctx.configForms.get<AiDailySettings>(AI_DAILY_SETTINGS_NAMESPACE),
     ctx.remote.session,
+    connection.rpc,
   )
   const injectDashboard = () => controller.inject()
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ai-daily: dictionaries')

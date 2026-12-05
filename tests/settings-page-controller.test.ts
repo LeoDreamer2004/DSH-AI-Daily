@@ -1,7 +1,10 @@
+import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { describe, expect, it, vi } from 'vitest'
 import { SettingsPageController } from '../src/client/settings-page-controller.js'
 import type { AiDailySettings } from '../src/settings-contract.js'
+
+const rpc = { call: vi.fn(async () => ({ ok: true, value: { configured: false } })) } as Pick<ClientConnectionRpc, 'call'>
 
 function memoryScope(initial: AiDailySettings): ConfigForm<AiDailySettings> {
   let snapshot: ConfigFormSnapshot<AiDailySettings> = {
@@ -42,11 +45,56 @@ function memoryScope(initial: AiDailySettings): ConfigForm<AiDailySettings> {
 }
 
 describe('SettingsPageController', () => {
+  it('saves a token before testing, coalesces blur and click writes, and never republishes its saved value', async () => {
+    const scope = memoryScope({ ...{ aiera: true, jiqizhixin: true, qbitai: true }, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3 })
+    const set = vi.spyOn(scope, 'set')
+    const result = { articleCount: 2, skippedPreviewCount: 1, cached: true, fetchedAt: '2026-12-05T10:00:00Z' }
+    const call = vi.fn<ClientConnectionRpc['call']>(async () => ({ ok: true, value: result }))
+    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    controller.inject().setJiqizhixinTokenDraft(' test-secret ')
+    controller.inject().saveJiqizhixinToken()
+    controller.inject().testJiqizhixin()
+    controller.inject().testJiqizhixin()
+    await vi.waitFor(() => { expect(controller.store.getSnapshot().jiqizhixin?.result).toEqual(result) })
+    expect(set).toHaveBeenCalledExactlyOnceWith('jiqizhixinToken', 'test-secret')
+    expect(call).toHaveBeenCalledExactlyOnceWith('/api', 'ai-daily.test-jiqizhixin', {})
+    expect(controller.store.getSnapshot().jiqizhixin).toMatchObject({ configured: true, draft: '', running: false })
+    expect(JSON.stringify(controller.store.getSnapshot())).not.toContain('test-secret')
+    controller.dispose()
+  })
+
+  it('does not test an unsaved token after the Host refuses its settings write', async () => {
+    const scope = memoryScope({ aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3 })
+    vi.spyOn(scope, 'set').mockResolvedValue(false)
+    const call = vi.fn<ClientConnectionRpc['call']>()
+    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    controller.inject().setJiqizhixinTokenDraft('test-secret')
+    controller.inject().testJiqizhixin()
+    await vi.waitFor(() => { expect(controller.store.getSnapshot().jiqizhixin?.error).toBe('SAVE_FAILED') })
+    expect(call).not.toHaveBeenCalled()
+    expect(controller.store.getSnapshot().jiqizhixin?.draft).toBe('test-secret')
+    controller.dispose()
+  })
+
+  it('reads only credential presence and reports typed quota failures without server diagnostics', async () => {
+    const scope = memoryScope({ aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3 })
+    const call = vi.fn<ClientConnectionRpc['call']>(async (_channel, endpoint) => endpoint === 'ai-daily.jiqizhixin-status'
+      ? { ok: true, value: { configured: true } }
+      : { ok: false, error: { code: 'RATE_LIMITED', message: 'Sensitive upstream diagnostic', details: {} } })
+    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    await controller.loadJiqizhixinStatus()
+    expect(controller.store.getSnapshot().jiqizhixin?.configured).toBe(true)
+    controller.inject().testJiqizhixin()
+    await vi.waitFor(() => { expect(controller.store.getSnapshot().jiqizhixin?.error).toBe('RATE_LIMITED') })
+    expect(JSON.stringify(controller.store.getSnapshot())).not.toContain('Sensitive upstream diagnostic')
+    controller.dispose()
+  })
+
   it('persists the research switch and retains it across model and source changes', async () => {
     const scope = memoryScope({
       aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3,
     })
-    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never)
+    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, rpc)
     controller.inject().setAnalysisConcurrency(5)
     await vi.waitFor(() => { expect(scope.getSnapshot().value?.analysisConcurrency).toBe(5) })
     controller.inject().setWebSearchEnabled(true)
@@ -83,7 +131,7 @@ describe('SettingsPageController', () => {
     }
     const controller = new SettingsPageController(scope, {
       modelCatalog: vi.fn(),
-    } as never)
+    } as never, rpc)
 
     controller.inject().setSourceEnabled('qbitai', false)
 
@@ -115,7 +163,7 @@ describe('SettingsPageController', () => {
         failures: [],
       },
     }))
-    const controller = new SettingsPageController(scope, { modelCatalog } as never)
+    const controller = new SettingsPageController(scope, { modelCatalog } as never, rpc)
 
     await controller.loadCatalog()
     expect(controller.store.getSnapshot()).toMatchObject({ catalogStatus: 'ready' })
@@ -153,7 +201,7 @@ describe('SettingsPageController', () => {
     }
     const controller = new SettingsPageController(scope, {
       modelCatalog: vi.fn(),
-    } as never)
+    } as never, rpc)
 
     controller.inject().setSourceEnabled('qbitai', false)
 

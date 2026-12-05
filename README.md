@@ -27,5 +27,5 @@ pnpm web
 
 `cordis.patch.yml` 是插件 bundle 的加载配置，不是对 Harness 源码的修改。它注册 AI 日报，并将网页正文字符上限从 Harness 默认的 100,000 提高到 1,000,000，以容纳资讯页和 API 正文。启动脚本不使用命令行 `--patch`，避免覆盖设置页保存的配置。`AI_DAILY_AUTOMATIC_REFRESH=false` 可关闭默认的自动刷新；profile 中显式保存的设置优先。
 
-机器之心正文通过公开的 `/api/article_library/articles/{id}.json` 获取，使用列表提供的来源 ID，不再把文章日期 slug 当作 API ID。本地保存可选的 `sourceArticleId`，保留已有 URL、已读状态和总结；旧记录缺少该字段时最多查找 `jiqizhixinLookupPages` 页列表（默认 5 页），找到 ID 后再读取正文。若站点返回推广或登录 HTML，文章保留失败状态并明确报错，不会把占位页交给模型。
+机器之心已切换到官方授权 RSS。在设置页机器之心一行输入 Token，离开输入框时保存；“测试”会先保存再检查连接。Token 使用 Harness 的 secret 字段，设置读取不返回密钥。测试和爬取共用持久化缓存（`jiqizhixinCacheMs`，默认 60 分钟），总结直接读取本地正文，重复测试与重启不会重复请求。Pro 会员预览不进入文章队列。已有文章 ID、已读状态与总结保留；旧失败文章需先爬取补充正文，再显式重试。旧的 `jiqizhixinApiUrl`、`jiqizhixinLookupPages` 配置与 JSON 解析导出已移除。
 

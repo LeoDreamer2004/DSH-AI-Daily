@@ -1,317 +1,284 @@
+/** Authorized Machine Heart RSS discovery, cached independently from article summaries. */
 import { createHash } from 'node:crypto'
-import type { WebFetchResult, WebRuntime } from '@deepseek-ai/dsh-web'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { WebRuntime } from '@deepseek-ai/dsh-web'
+import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import { z } from 'zod'
 import { htmlToText } from '../extraction/html.js'
-import type { ArticleDocument, DiscoveredArticle } from '../types.js'
+import type { ArticleDocument, DiscoveredArticle, JiqizhixinFeedCache } from '../types.js'
 import { canonicalizeArticleUrl } from '../url.js'
 import type { ArticleSourceAdapter } from './types.js'
+import type { JiqizhixinSourceErrorCode, JiqizhixinTestResult } from './jiqizhixin-contract.js'
+export { JIQIZHIXIN_ERROR_CODES, type JiqizhixinSourceErrorCode, type JiqizhixinTestResult } from './jiqizhixin-contract.js'
 
+const RSS_URL = 'https://mcp.applications.jiqizhixin.com/rss'
 const PUBLIC_ORIGIN = 'https://www.jiqizhixin.com'
-const ARTICLE_PATH_PREFIX = '/articles/'
-const ARTICLE_API_PATH_PREFIX = '/api/article_library/articles/'
 
-/** Default maximum listing pages consulted to resolve a legacy article's API ID. */
-export const DEFAULT_JIQIZHIXIN_LOOKUP_PAGES = 5
+/** Default interval between authorized RSS requests, matching the free subscription limit. */
+export const DEFAULT_JIQIZHIXIN_CACHE_MS = 60 * 60 * 1000
 
-/** Source-specific configuration for the Machine Heart article-library API. */
+/** Source failure whose diagnostics never contain the subscription token. */
+export class JiqizhixinSourceError extends HarnessError {
+  constructor(override readonly code: JiqizhixinSourceErrorCode, message: string, options?: ErrorOptions) {
+    super(message, code, options)
+  }
+}
+
+/** Limits for the official authorized RSS endpoint; tokens are supplied through live settings. */
 export interface JiqizhixinSourceConfig {
-  readonly listUrl: string
   readonly maxItems: number
   readonly maxArticleChars: number
   readonly requestTimeoutMs: number
-  /** Maximum listing pages for records without an API ID; omitted uses DEFAULT_JIQIZHIXIN_LOOKUP_PAGES. */
-  readonly maxLookupPages?: number
+  readonly cacheMs: number
 }
 
-/** Stable failure codes exposed by the Machine Heart adapter. */
-export type JiqizhixinSourceErrorCode =
-  | 'HTTP_ERROR'
-  | 'INVALID_RESPONSE'
-  | 'EMPTY_CONTENT'
-  | 'TRUNCATED_RESPONSE'
-  | 'HTML_RESPONSE'
-  | 'ARTICLE_ID_NOT_FOUND'
-
-/** Error raised when a Machine Heart response cannot be represented safely. */
-export class JiqizhixinSourceError extends Error {
-  constructor(
-    readonly code: JiqizhixinSourceErrorCode,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options)
-    this.name = 'JiqizhixinSourceError'
-  }
+/** Durable feed-cache operations owned by the plugin repository. */
+export interface JiqizhixinFeedCacheStore {
+  /** @returns The latest saved RSS attempt, or undefined before any attempt. */
+  getJiqizhixinFeedCache(): JiqizhixinFeedCache | undefined
+  /** @param cache - Attempt metadata or RSS to commit before resolving. */
+  saveJiqizhixinFeedCache(cache: JiqizhixinFeedCache): Promise<void>
 }
 
-const listArticleSchema = z.object({
-  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/),
-  title: z.string().trim().min(1).max(500),
-  slug: z.string().trim().min(1).max(300),
-  publishedAt: z.string().max(100).optional(),
-  author: z.string().trim().min(1).max(500).optional(),
-  content: z.string().max(20_000).optional(),
+/** Parsed feed containing full public articles and a count of excluded member previews. */
+export interface JiqizhixinFeed {
+  readonly articles: readonly DiscoveredArticle[]
+  readonly skippedPreviewCount: number
+}
+
+interface LoadedFeed {
+  readonly feed: JiqizhixinFeed
+  readonly fetchedAt: string
+  readonly cached: boolean
+}
+
+const itemSchema = z.object({
+  title: z.string().min(1), link: z.string().min(1),
+  pubDate: z.string().optional(), author: z.string().optional(),
+  description: z.string().optional(), 'content:encoded': z.string().optional(),
 })
+const feedSchema = z.object({ rss: z.object({ channel: z.object({ item: z.unknown().optional() }) }) })
 
-const listResponseSchema = z.object({
-  success: z.literal(true),
-  articles: z.array(listArticleSchema),
-  hasNextPage: z.boolean().optional(),
-})
-
-const detailResponseSchema = z.object({
-  title: z.string().trim().min(1).max(500),
-  author: z.object({
-    name: z.string().trim().min(1).max(500),
-  }).optional(),
-  published_at: z.string().max(100).optional(),
-  content: z.string().min(1),
-})
-
-function assertPositiveInteger(name: string, value: number): void {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new RangeError(`${name} must be a positive safe integer`)
-  }
+function unwrapCdata(value: string): string {
+  return value.trim().replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1')
 }
 
-function responseText(response: WebFetchResult, resource: string): string {
-  if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new JiqizhixinSourceError('HTTP_ERROR', `${resource} returned HTTP ${response.statusCode}`)
-  }
-  if (response.body.content.trim() === '') {
-    throw new JiqizhixinSourceError('EMPTY_CONTENT', `${resource} returned an empty body`)
-  }
-  if (response.truncated) {
-    throw new JiqizhixinSourceError('TRUNCATED_RESPONSE', `${resource} response was truncated`)
-  }
-  return response.body.content
-}
-
-function parseJson(text: string, resource: string): unknown {
-  if (text.trimStart().startsWith('<')) {
-    throw new JiqizhixinSourceError(
-      'HTML_RESPONSE',
-      `${resource} returned an HTML page instead of article JSON. Machine Heart may be showing a data-service or login page; no article text was read.`,
-    )
-  }
+function articleUrl(value: string): string | undefined {
+  let url: URL
   try {
-    return JSON.parse(text)
-  } catch (error) {
-    throw new JiqizhixinSourceError(
-      'INVALID_RESPONSE',
-      `${resource} did not return valid JSON`,
-      { cause: error },
-    )
+    url = new URL(value)
+  } catch (_invalidArticleUrl) {
+    return undefined
   }
+  if (url.origin !== PUBLIC_ORIGIN || url.username !== '' || url.password !== '') return undefined
+  if (!/^\/articles\/[^/]+\/?$/.test(url.pathname)) return undefined
+  // The official RSS adds tracking queries; article identity remains the existing public URL.
+  return canonicalizeArticleUrl(`${PUBLIC_ORIGIN}${url.pathname}`)
 }
 
-function parseWithSchema<T>(schema: z.ZodType<T>, text: string, resource: string): T {
-  const result = schema.safeParse(parseJson(text, resource))
+/**
+ * Parse the official RSS, retaining complete public article text and excluding Pro previews.
+ * @param xml - Untrusted RSS document, including escaped CDATA used by the official endpoint.
+ * @param maxItems - Maximum public articles retained from this response.
+ * @returns Article metadata and normalized source text without subscription credentials.
+ */
+export function parseJiqizhixinRss(xml: string, maxItems: number): JiqizhixinFeed {
+  if (!Number.isSafeInteger(maxItems) || maxItems < 1) {
+    throw new RangeError('maxItems must be a positive safe integer')
+  }
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true) {
+    throw new JiqizhixinSourceError('INVALID_RESPONSE', 'Machine Heart RSS did not return valid XML')
+  }
+  let parsed: unknown
+  try {
+    parsed = new XMLParser({ ignoreAttributes: true, parseTagValue: false }).parse(xml)
+  } catch (_invalidXml) {
+    throw new JiqizhixinSourceError('INVALID_RESPONSE', 'Machine Heart RSS could not be parsed')
+  }
+  const result = feedSchema.safeParse(parsed)
   if (!result.success) {
-    throw new JiqizhixinSourceError(
-      'INVALID_RESPONSE',
-      `${resource} returned an unsupported response structure: ${z.prettifyError(result.error)}`,
-      { cause: result.error },
-    )
+    throw new JiqizhixinSourceError('INVALID_RESPONSE', 'Machine Heart returned a page instead of an RSS feed')
   }
-  return result.data
-}
-
-function normalizedShanghaiInstant(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const match = /^(\d{4})[/-](\d{2})[/-](\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
-  if (match === null) return undefined
-
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText = '00'] = match
-  if (
-    yearText === undefined
-    || monthText === undefined
-    || dayText === undefined
-    || hourText === undefined
-    || minuteText === undefined
-  ) return undefined
-  const year = Number(yearText)
-  const month = Number(monthText)
-  const day = Number(dayText)
-  const hour = Number(hourText)
-  const minute = Number(minuteText)
-  const second = Number(secondText)
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
-    return undefined
-  }
-
-  const instant = new Date(`${yearText}-${monthText}-${dayText}T${hourText}:${minuteText}:${secondText}+08:00`)
-  if (Number.isNaN(instant.getTime())) return undefined
-  const shanghaiWallClock = new Date(instant.getTime() + 8 * 60 * 60 * 1_000)
-  if (
-    shanghaiWallClock.getUTCFullYear() !== year
-    || shanghaiWallClock.getUTCMonth() + 1 !== month
-    || shanghaiWallClock.getUTCDate() !== day
-    || shanghaiWallClock.getUTCHours() !== hour
-    || shanghaiWallClock.getUTCMinutes() !== minute
-    || shanghaiWallClock.getUTCSeconds() !== second
-  ) return undefined
-  return instant.toISOString()
-}
-
-function safeSlug(value: string): string | undefined {
-  const slug = value.trim()
-  if (slug === '' || slug === '.' || slug === '..' || slug.includes('/') || slug.includes('\\')) {
-    return undefined
-  }
-  return slug
-}
-
-function publicArticleUrl(slug: string): string {
-  return canonicalizeArticleUrl(new URL(`${ARTICLE_PATH_PREFIX}${encodeURIComponent(slug)}`, PUBLIC_ORIGIN).href)
-}
-
-function slugFromArticle(article: DiscoveredArticle): string {
-  const url = new URL(article.canonicalUrl)
-  if (url.origin !== PUBLIC_ORIGIN || !url.pathname.startsWith(ARTICLE_PATH_PREFIX)) {
-    throw new TypeError('JiqizhixinSource cannot read an article outside the Machine Heart article library')
-  }
-  const encodedSlug = url.pathname.slice(ARTICLE_PATH_PREFIX.length).replace(/\/$/, '')
-  if (encodedSlug === '' || encodedSlug.includes('/')) {
-    throw new TypeError('JiqizhixinSource received an invalid Machine Heart article URL')
-  }
-  let decodedSlug: string
-  try {
-    decodedSlug = decodeURIComponent(encodedSlug)
-  } catch (error) {
-    throw new TypeError('JiqizhixinSource received an invalid encoded article slug', { cause: error })
-  }
-  const slug = safeSlug(decodedSlug)
-  if (slug === undefined) throw new TypeError('JiqizhixinSource received an unsafe article slug')
-  return slug
-}
-
-/** Parse the public article-library listing into normalized discovery records. */
-export function parseJiqizhixinListing(
-  json: string,
-  maxItems: number,
-): readonly DiscoveredArticle[] {
-  assertPositiveInteger('maxItems', maxItems)
-  const response = parseWithSchema(listResponseSchema, json, 'Machine Heart article listing')
+  const rawItems = result.data.rss.channel.item
+  const items = rawItems === undefined ? [] : Array.isArray(rawItems) ? rawItems : [rawItems]
   const articles: DiscoveredArticle[] = []
-  const seenUrls = new Set<string>()
-
-  for (const item of response.articles) {
-    if (articles.length >= maxItems) break
-    const slug = safeSlug(item.slug)
-    if (slug === undefined) continue
-    const canonicalUrl = publicArticleUrl(slug)
-    if (seenUrls.has(canonicalUrl)) continue
-    seenUrls.add(canonicalUrl)
-    const publishedAt = normalizedShanghaiInstant(item.publishedAt)
-    const excerpt = item.content === undefined ? undefined : htmlToText(item.content, 1_000)
-
+  const seen = new Set<string>()
+  let skippedPreviewCount = 0
+  for (const raw of items) {
+    const item = itemSchema.safeParse(raw)
+    if (!item.success) continue
+    if (item.data.link.startsWith('https://pro.jiqizhixin.com/')) {
+      skippedPreviewCount++
+      continue
+    }
+    const canonicalUrl = articleUrl(item.data.link)
+    if (canonicalUrl === undefined || seen.has(canonicalUrl) || articles.length >= maxItems) continue
+    const title = htmlToText(item.data.title, 500)
+    if (title === '') continue
+    seen.add(canonicalUrl)
+    const content = htmlToText(unwrapCdata(item.data['content:encoded'] ?? ''), Number.MAX_SAFE_INTEGER)
+    const excerpt = htmlToText(unwrapCdata(item.data.description ?? ''), 1000)
+    const timestamp = item.data.pubDate === undefined ? NaN : Date.parse(item.data.pubDate)
+    const author = item.data.author?.trim().slice(0, 500)
     articles.push({
-      source: 'jiqizhixin',
-      url: canonicalUrl,
-      canonicalUrl,
-      title: item.title.trim(),
-      sourceArticleId: item.id,
-      ...(publishedAt === undefined ? {} : { publishedAt }),
-      ...(item.author === undefined ? {} : { author: item.author.trim() }),
-      ...(excerpt === undefined || excerpt === '' ? {} : { excerpt }),
+      source: 'jiqizhixin', title, url: canonicalUrl, canonicalUrl,
+      ...(Number.isNaN(timestamp) ? {} : { publishedAt: new Date(timestamp).toISOString() }),
+      ...(author === undefined || author === '' ? {} : { author }),
+      ...(excerpt === '' ? {} : { excerpt }),
+      ...(content === '' ? {} : { sourceContent: content }),
     })
   }
-  return articles
+  return { articles, skippedPreviewCount }
 }
 
-/** Parse one article-detail response into a model-safe document. */
-export function parseJiqizhixinArticle(
-  json: string,
-  article: DiscoveredArticle,
-  maxArticleChars: number,
-): ArticleDocument {
-  assertPositiveInteger('maxArticleChars', maxArticleChars)
-  const response = parseWithSchema(detailResponseSchema, json, 'Machine Heart article')
-  const completeContent = htmlToText(response.content, Number.MAX_SAFE_INTEGER)
-  if (completeContent === '') {
-    throw new JiqizhixinSourceError('EMPTY_CONTENT', 'Machine Heart article contains no readable text')
-  }
-  const publishedAt = normalizedShanghaiInstant(response.published_at)
-
-  return {
-    ...article,
-    title: response.title.trim(),
-    ...(response.author === undefined ? {} : { author: response.author.name.trim() }),
-    ...(publishedAt === undefined ? {} : { publishedAt }),
-    content: completeContent.slice(0, maxArticleChars),
-    contentHash: createHash('sha256').update(completeContent).digest('hex'),
-  }
-}
-
-/** Anonymous Machine Heart discovery and article reader over the Harness web seam. */
+/** Official RSS reader. Tests and crawls share a durable cache; reading saved text uses no quota. */
 export class JiqizhixinSource implements ArticleSourceAdapter {
   readonly source = 'jiqizhixin' as const
-  private readonly maxLookupPages: number
+  private token = ''
+  private inFlight: { fingerprint: string; promise: Promise<LoadedFeed> } | undefined
 
   constructor(
     private readonly web: Pick<WebRuntime, 'fetch'>,
     private readonly config: JiqizhixinSourceConfig,
-  ) {
-    this.maxLookupPages = config.maxLookupPages ?? DEFAULT_JIQIZHIXIN_LOOKUP_PAGES
-    assertPositiveInteger('maxLookupPages', this.maxLookupPages)
+    private readonly cache: JiqizhixinFeedCacheStore,
+  ) {}
+
+  /**
+   * Apply a token without modifying saved articles or an already dispatched request.
+   * @param token - Saved RSS key; an empty value disables new requests.
+   */
+  setToken(token: string): void {
+    this.token = token.trim()
+  }
+
+  /** @returns Whether the Host has a token, without exposing its value. */
+  hasToken(): boolean {
+    return this.token !== ''
   }
 
   async discover(signal?: AbortSignal): Promise<readonly DiscoveredArticle[]> {
-    const response = await this.fetch(this.config.listUrl, signal)
-    return parseJiqizhixinListing(
-      responseText(response, 'Machine Heart article listing'),
-      this.config.maxItems,
-    )
+    return (await this.load(signal)).feed.articles
+  }
+
+  /**
+   * Validate the saved token once, or reuse the cached response without another request.
+   * @param signal - Caller cancellation; omission leaves the configured request timeout active.
+   * @returns Counts and freshness metadata without modifying the reading queue.
+   */
+  async test(signal?: AbortSignal): Promise<JiqizhixinTestResult> {
+    const result = await this.load(signal)
+    return {
+      articleCount: result.feed.articles.length, skippedPreviewCount: result.feed.skippedPreviewCount,
+      cached: result.cached, fetchedAt: result.fetchedAt,
+    }
   }
 
   async read(article: DiscoveredArticle, signal?: AbortSignal): Promise<ArticleDocument> {
-    if (article.source !== this.source) {
-      throw new TypeError(`JiqizhixinSource cannot read source '${article.source}'`)
+    if (article.source !== this.source || articleUrl(article.canonicalUrl) !== article.canonicalUrl) {
+      throw new TypeError('Machine Heart cannot read an article outside its public article library')
     }
-    slugFromArticle(article)
-    const articleId = article.sourceArticleId ?? await this.resolveLegacyArticleId(article, signal)
-    if (!listArticleSchema.shape.id.safeParse(articleId).success) {
-      throw new JiqizhixinSourceError('INVALID_RESPONSE', 'Machine Heart article has an invalid publisher API ID')
+    signal?.throwIfAborted()
+    const saved = article.sourceContent === undefined
+      ? (await this.load(signal)).feed.articles.find(item => item.canonicalUrl === article.canonicalUrl)
+      : article
+    if (saved === undefined) {
+      throw new JiqizhixinSourceError(
+        'ARTICLE_NOT_AVAILABLE',
+        'Machine Heart article is outside the saved RSS response. Crawl again; the free feed only includes recent articles.',
+      )
     }
-    const detailUrl = new URL(`${ARTICLE_API_PATH_PREFIX}${encodeURIComponent(articleId)}.json`, PUBLIC_ORIGIN).href
-    const response = await this.fetch(detailUrl, signal)
-    return parseJiqizhixinArticle(
-      responseText(response, 'Machine Heart article'),
-      { ...article, sourceArticleId: articleId },
-      this.config.maxArticleChars,
-    )
+    const content = saved.sourceContent
+    if (content === undefined || content.trim() === '') {
+      throw new JiqizhixinSourceError('EMPTY_CONTENT', 'Machine Heart RSS entry contains no article body; no summary was requested')
+    }
+    return {
+      ...article, ...saved,
+      content: content.slice(0, this.config.maxArticleChars),
+      contentHash: createHash('sha256').update(content).digest('hex'),
+    }
   }
 
-  /** Resolve old URL-only records without modifying their durable identity or processing state. */
-  private async resolveLegacyArticleId(article: DiscoveredArticle, signal?: AbortSignal): Promise<string> {
-    const listingUrl = new URL(this.config.listUrl)
-    const lookupSignal = signal === undefined
-      ? AbortSignal.timeout(this.config.requestTimeoutMs)
-      : AbortSignal.any([signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
-    for (let page = 1; page <= this.maxLookupPages; page++) {
-      lookupSignal.throwIfAborted()
-      listingUrl.searchParams.set('page', String(page))
-      const response = await this.fetch(listingUrl.href, lookupSignal)
-      lookupSignal.throwIfAborted()
-      const text = responseText(response, 'Machine Heart article listing')
-      const listing = parseWithSchema(listResponseSchema, text, 'Machine Heart article listing')
-      const match = listing.articles.find(item => safeSlug(item.slug) !== undefined
-        && publicArticleUrl(item.slug) === article.canonicalUrl)
-      if (match !== undefined) return match.id
-      if (listing.hasNextPage === false || listing.articles.length === 0) break
+  private async load(signal?: AbortSignal): Promise<LoadedFeed> {
+    signal?.throwIfAborted()
+    const token = this.token
+    if (token === '') {
+      throw new JiqizhixinSourceError('TOKEN_REQUIRED', 'Enter the Machine Heart RSS token in AI Daily settings before crawling')
     }
-    throw new JiqizhixinSourceError(
-      'ARTICLE_ID_NOT_FOUND',
-      'Machine Heart article API ID was not found in the recent listings. Crawl articles again before retrying, or increase jiqizhixinLookupPages for an older article.',
-    )
+    const fingerprint = createHash('sha256').update(token).digest('hex')
+    if (this.inFlight?.fingerprint === fingerprint) return this.inFlight.promise
+    const cached = this.cache.getJiqizhixinFeedCache()
+    if (cached?.fingerprint === fingerprint && Date.now() < cached.attemptedAt + this.config.cacheMs) {
+      if (cached.failure !== undefined) {
+        throw new JiqizhixinSourceError(cached.failure.code, cached.failure.message)
+      }
+      if (cached.xml !== undefined) {
+        return {
+          feed: parseJiqizhixinRss(cached.xml, this.config.maxItems),
+          fetchedAt: new Date(cached.attemptedAt).toISOString(), cached: true,
+        }
+      }
+    }
+    const promise = this.request(token, fingerprint, signal)
+    const flight = { fingerprint, promise }
+    this.inFlight = flight
+    try {
+      return await promise
+    } finally {
+      if (this.inFlight === flight) this.inFlight = undefined
+    }
   }
 
-  private fetch(url: string, signal?: AbortSignal): Promise<WebFetchResult> {
-    const timeoutSignal = AbortSignal.timeout(this.config.requestTimeoutMs)
-    const combinedSignal = signal === undefined
-      ? timeoutSignal
-      : AbortSignal.any([signal, timeoutSignal])
-    return this.web.fetch({ url }, combinedSignal)
+  private async request(token: string, fingerprint: string, signal?: AbortSignal): Promise<LoadedFeed> {
+    const attemptedAt = Date.now()
+    const pending: JiqizhixinFeedCache = {
+      fingerprint, attemptedAt,
+      failure: {
+        code: 'FETCH_FAILED',
+        message: 'The previous Machine Heart RSS request did not complete. Wait for the cache interval before retrying.',
+      },
+    }
+    await this.cache.saveJiqizhixinFeedCache(pending)
+    const operationSignal = AbortSignal.any([
+      AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal]),
+    ])
+    operationSignal.throwIfAborted()
+    const url = new URL(RSS_URL)
+    url.searchParams.set('token', token)
+    let response
+    try {
+      response = await this.web.fetch({ url: url.href }, operationSignal)
+    } catch (error) {
+      operationSignal.throwIfAborted()
+      const message = (error instanceof Error ? error.message : String(error)).replaceAll(token, '[redacted]')
+      const cause = error instanceof HarnessError ? new HarnessError(message, error.code) : new Error(message)
+      if (error instanceof Error) cause.name = error.name
+      throw new JiqizhixinSourceError('FETCH_FAILED', 'Machine Heart RSS request failed. Check the network and try after the cache interval.', { cause })
+    }
+    operationSignal.throwIfAborted()
+    try {
+      if (response.statusCode === 401 || response.statusCode === 403) {
+        throw new JiqizhixinSourceError('UNAUTHORIZED', 'Machine Heart rejected this token. Check its RSS access in the official data-service account.')
+      }
+      if (response.statusCode === 429) {
+        throw new JiqizhixinSourceError('RATE_LIMITED', 'Machine Heart RSS request quota was reached. Wait for the official quota to reset.')
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw new JiqizhixinSourceError('HTTP_ERROR', `Machine Heart RSS returned HTTP ${response.statusCode}; try after the cache interval`)
+      }
+      if (response.truncated) {
+        throw new JiqizhixinSourceError('TRUNCATED_RESPONSE', 'Machine Heart RSS response was truncated; no partial article was accepted')
+      }
+      const xml = response.body.content.replaceAll(token, '[redacted]')
+      const feed = parseJiqizhixinRss(xml, this.config.maxItems)
+      await this.cache.saveJiqizhixinFeedCache({ fingerprint, attemptedAt, xml })
+      return { feed, fetchedAt: new Date(attemptedAt).toISOString(), cached: false }
+    } catch (error) {
+      if (error instanceof JiqizhixinSourceError) {
+        await this.cache.saveJiqizhixinFeedCache({
+          fingerprint, attemptedAt, failure: { code: error.code, message: error.message },
+        })
+      }
+      throw error
+    }
   }
 }

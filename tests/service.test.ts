@@ -10,9 +10,7 @@ const feedFixtureUrl = new URL('./fixtures/aiera-feed.xml', import.meta.url)
 const articleFixtureUrl = new URL('./fixtures/aiera-article.html', import.meta.url)
 const qbitFeedFixtureUrl = new URL('./fixtures/qbitai-feed.xml', import.meta.url)
 const qbitArticleFixtureUrl = new URL('./fixtures/qbitai-article.html', import.meta.url)
-const jiqizhixinListFixtureUrl = new URL('./fixtures/jiqizhixin-list.json', import.meta.url)
-const jiqizhixinArticleFixtureUrl = new URL('./fixtures/jiqizhixin-article.json', import.meta.url)
-const jiqizhixinListUrl = 'https://www.jiqizhixin.com/api/article_library/articles.json?sort=time&page=1'
+const jiqizhixinFeedFixtureUrl = new URL('./fixtures/jiqizhixin-feed.xml', import.meta.url)
 
 function response(content: string, kind: 'html' | 'text'): WebFetchResult {
   return {
@@ -29,8 +27,7 @@ describe('AiDailyService refresh pipeline', () => {
     const aieraArticle = await readFile(articleFixtureUrl, 'utf8')
     const qbitFeed = await readFile(qbitFeedFixtureUrl, 'utf8')
     const qbitArticle = await readFile(qbitArticleFixtureUrl, 'utf8')
-    const jiqizhixinList = await readFile(jiqizhixinListFixtureUrl, 'utf8')
-    const jiqizhixinArticle = await readFile(jiqizhixinArticleFixtureUrl, 'utf8')
+    const jiqizhixinFeed = await readFile(jiqizhixinFeedFixtureUrl, 'utf8')
     const repository = new ArticleRepository(new MemoryArticleTable())
     const analyzedSources: string[] = []
     const service = new AiDailyService({
@@ -38,10 +35,7 @@ describe('AiDailyService refresh pipeline', () => {
       fetch: async request => {
         if (request.url === 'https://aiera.com.cn/feed/') return response(aieraFeed, 'text')
         if (request.url === 'https://www.qbitai.com/feed/') return response(qbitFeed, 'text')
-        if (request.url === jiqizhixinListUrl) return response(jiqizhixinList, 'text')
-        if (request.url.startsWith('https://www.jiqizhixin.com/api/article_library/articles/')) {
-          return response(jiqizhixinArticle, 'text')
-        }
+        if (new URL(request.url).hostname === 'mcp.applications.jiqizhixin.com') return response(jiqizhixinFeed, 'text')
         if (new URL(request.url).hostname.endsWith('aiera.com.cn')) return response(aieraArticle, 'html')
         if (new URL(request.url).hostname.endsWith('qbitai.com')) return response(qbitArticle, 'html')
         throw new Error(`unexpected fetch: ${request.url}`)
@@ -50,7 +44,7 @@ describe('AiDailyService refresh pipeline', () => {
       stream: () => { throw new Error('unexpected model stream') },
     }, repository, {
       aieraFeedUrl: 'https://aiera.com.cn/feed/',
-      jiqizhixinApiUrl: jiqizhixinListUrl,
+      jiqizhixinToken: 'test-rss-token',
       qbitFeedUrl: 'https://www.qbitai.com/feed/',
       maxFeedItems: 10,
       maxArticleChars: 10_000,

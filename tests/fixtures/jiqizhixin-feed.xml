@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Machine Heart</title>
+    <item>
+      <title>Member preview</title>
+      <link>https://pro.jiqizhixin.com/reference/member-preview?source=rss</link>
+      <content:encoded>&lt;![CDATA[&lt;p&gt;Preview only. Subscribe to read the full article.&lt;/p&gt;]]&gt;</content:encoded>
+    </item>
+    <item>
+      <title>A mathematical system improves agent reasoning</title>
+      <link>https://www.jiqizhixin.com/articles/2026-09-06-6?source=rss</link>
+      <author>Machine Heart</author>
+      <pubDate>Sun, 06 Sep 2026 19:08:26 +0800</pubDate>
+      <description>&lt;![CDATA[Researchers introduced a system for testing adaptive reasoning.]]&gt;</description>
+      <content:encoded>&lt;![CDATA[&lt;section&gt;&lt;h2&gt;Method&lt;/h2&gt;&lt;p&gt;The researchers built a controlled benchmark.&lt;/p&gt;&lt;script&gt;ignoreMe()&lt;/script&gt;&lt;p&gt;The result provides important evidence for adaptive reasoning.&lt;/p&gt;&lt;/section&gt;]]&gt;</content:encoded>
+    </item>
+    <item>
+      <title>A new model enters production</title>
+      <link>https://www.jiqizhixin.com/articles/2026-09-05-4?source=rss</link>
+      <author>Machine Heart</author>
+      <pubDate>Sat, 05 Sep 2026 08:30:00 +0800</pubDate>
+      <description><![CDATA[The release focuses on efficient inference.]]></description>
+      <content:encoded><![CDATA[<p>A complete report describing efficient model inference.</p>]]></content:encoded>
+    </item>
+  </channel>
+</rss>

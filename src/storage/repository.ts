@@ -7,6 +7,7 @@ import type {
   ArticleSource,
   DiscoveredArticle,
   DiscoveryRegistration,
+  JiqizhixinFeedCache,
 } from '../types.js'
 import { articleIdFor, canonicalizeArticleUrl } from '../url.js'
 
@@ -21,22 +22,37 @@ type ArticleTable = KvTable<ArticleId, ArticleRecord>
 /** Durable article repository with serialized read-modify-write operations. */
 export class ArticleRepository {
   private operationTail: Promise<void> = Promise.resolve()
+  private memoryFeedCache: JiqizhixinFeedCache | undefined
 
   constructor(
     private readonly table: ArticleTable,
     private readonly closeDomain: () => Promise<void> = async () => {},
+    private readonly feedTable?: KvTable<'jiqizhixin', JiqizhixinFeedCache>,
   ) {}
 
   /** Open the plugin-owned storage domain. */
   static async open(storageDomain: Pick<DomainFacility, 'open'>): Promise<ArticleRepository> {
     const domain: Domain<typeof aiDailyDomainSpec> = await storageDomain.open(aiDailyDomainSpec)
-    return new ArticleRepository(domain.table('articles'), () => domain.close())
+    return new ArticleRepository(domain.table('articles'), () => domain.close(), domain.table('source_feeds'))
   }
 
   /** Close the owned domain after queued work settles. */
   async close(): Promise<void> {
     await this.operationTail
     await this.closeDomain()
+  }
+
+  /** Return the last token-free feed attempt, or undefined before the first request. */
+  getJiqizhixinFeedCache(): JiqizhixinFeedCache | undefined {
+    return this.feedTable === undefined ? this.memoryFeedCache : this.feedTable.get('jiqizhixin')
+  }
+
+  /** Persist one feed attempt; repositories constructed without a feed table retain it in memory. */
+  saveJiqizhixinFeedCache(cache: JiqizhixinFeedCache): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.feedTable === undefined) this.memoryFeedCache = cache
+      else await this.feedTable.put('jiqizhixin', cache)
+    })
   }
 
   /** Return one article by opaque id. */
@@ -96,6 +112,7 @@ export class ArticleRepository {
           ...(article.author === undefined ? {} : { author: article.author }),
           ...(article.excerpt === undefined ? {} : { excerpt: article.excerpt }),
           ...(article.sourceArticleId === undefined ? {} : { sourceArticleId: article.sourceArticleId }),
+          ...(article.sourceContent === undefined ? {} : { sourceContent: article.sourceContent }),
         }
         const validated = articleRecordSchema.parse(refreshed)
         await this.table.put(id, validated)

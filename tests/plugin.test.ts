@@ -42,6 +42,8 @@ describe('AI Daily plugin lifecycle', () => {
     const fiber = await ctx.plugin(plugin, { automaticRefresh: false })
     const searchSetting = plugin.Config.dict?.webSearchEnabled
     expect(searchSetting?.meta.default).toBe(false)
+    expect(plugin.Config.dict?.jiqizhixinToken?.meta.role).toBe('secret')
+    expect(plugin.Config.dict?.jiqizhixinToken?.meta.default).toBe('')
     const concurrencySetting = plugin.Config.dict?.analysisConcurrency
     expect(concurrencySetting?.meta.default).toBe(3)
     for (const invalid of [0, -1, 1.5, 9, Infinity, NaN]) {

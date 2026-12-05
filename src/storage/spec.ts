@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import type { ArticleId, ArticleRecord } from '../types.js'
+import type { ArticleId, ArticleRecord, JiqizhixinFeedCache } from '../types.js'
+import { JIQIZHIXIN_ERROR_CODES } from '../sources/jiqizhixin-contract.js'
 
 const utcInstantSchema = z.string().regex(
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/,
@@ -18,6 +19,7 @@ export const articleRecordSchema: z.ZodType<ArticleRecord> = z.object({
   author: z.string().min(1).max(500).optional(),
   excerpt: z.string().min(1).max(1_000).optional(),
   sourceArticleId: z.string().min(1).max(200).optional(),
+  sourceContent: z.string().min(1).max(2_000_000).optional(),
   status: z.enum(['discovered', 'processed', 'failed']),
   discoveredAt: utcInstantSchema,
   lastSeenAt: utcInstantSchema,
@@ -85,11 +87,20 @@ export const articleRecordSchema: z.ZodType<ArticleRecord> = z.object({
   }
 })
 
-/** Durable domain for article discovery and processing state. */
+/** Validation for a saved authorized RSS response or a quota-preserving failed attempt. */
+export const jiqizhixinFeedCacheSchema: z.ZodType<JiqizhixinFeedCache> = z.object({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  attemptedAt: z.number().int().min(0),
+  xml: z.string().min(1).max(2_000_000).optional(),
+  failure: z.object({ code: z.enum(JIQIZHIXIN_ERROR_CODES), message: z.string().min(1).max(1000) }).strict().optional(),
+}).strict().refine(value => (value.xml === undefined) !== (value.failure === undefined), 'feed cache requires either RSS or a failure')
+
+/** Durable domain for article discovery, source text, and authorized feed caching. */
 export const aiDailyDomainSpec = defineDomain({
   name: 'ai_daily',
   version: 1,
   tables: {
     articles: domainTable<ArticleId, ArticleRecord>(articleRecordSchema),
+    source_feeds: domainTable<'jiqizhixin', JiqizhixinFeedCache>(jiqizhixinFeedCacheSchema),
   },
 })

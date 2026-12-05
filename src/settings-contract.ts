@@ -19,6 +19,8 @@ export interface AiDailyModelSelection {
 
 /** Complete user-editable AI Daily settings. */
 export interface AiDailySettings extends AiDailySourceSettings, AiDailyModelSelection {
+  /** Host-only RSS token; redacted from settings reads and absent until configured. */
+  readonly jiqizhixinToken?: string
   /** Allow the reading model to choose web searches and pages through Harness providers. */
   readonly webSearchEnabled: boolean
   /** Maximum articles analyzed concurrently within one publisher batch. */

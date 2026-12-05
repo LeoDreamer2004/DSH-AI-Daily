@@ -15,7 +15,7 @@ import { installAutomaticRefresh } from './scheduler.js'
 import { DEFAULT_ANALYSIS_CONCURRENCY, MAX_ANALYSIS_CONCURRENCY, type AiDailySettings } from './settings.js'
 import { AiDailyService } from './service.js'
 import { DEFAULT_RESEARCH_LIMITS } from './analysis/research.js'
-import { DEFAULT_JIQIZHIXIN_LOOKUP_PAGES } from './sources/jiqizhixin.js'
+import { DEFAULT_JIQIZHIXIN_CACHE_MS } from './sources/jiqizhixin.js'
 import { ArticleRepository } from './storage/repository.js'
 import { registerAiDailyTools } from './tools.js'
 
@@ -57,10 +57,10 @@ export interface Config {
   readonly aieraFeedUrl?: string
   /** Whether Aiera discovery is enabled. */
   readonly aiera?: boolean
-  /** Machine Heart public article-library listing API URL. */
-  readonly jiqizhixinApiUrl?: string
-  /** Maximum listing pages used to recover Machine Heart API IDs for legacy records. */
-  readonly jiqizhixinLookupPages?: number
+  /** Authorized Machine Heart RSS token, stored as a redacted Harness secret. */
+  readonly jiqizhixinToken?: string
+  /** Minimum interval between Machine Heart RSS requests, including connection tests. */
+  readonly jiqizhixinCacheMs?: number
   /** Whether Machine Heart discovery is enabled. */
   readonly jiqizhixin?: boolean
   /** QbitAI WordPress RSS feed URL. */
@@ -109,7 +109,8 @@ export interface Config {
 
 /** Runtime validation and defaults for plugin configuration. */
 type DefaultConfig = Required<Omit<Config, 'reasoningEffort'>>
-type RuntimeConfig = Omit<DefaultConfig, 'aiera' | 'jiqizhixin' | 'qbitai' | 'modelProvider' | 'model' | 'webSearchEnabled' | 'analysisConcurrency'> & {
+type RuntimeConfig = Omit<DefaultConfig, 'aiera' | 'jiqizhixin' | 'qbitai' | 'modelProvider' | 'model' | 'webSearchEnabled' | 'analysisConcurrency' | 'jiqizhixinToken'> & {
+  jiqizhixinToken: Volatile<string>
   aiera: Volatile<boolean>
   jiqizhixin: Volatile<boolean>
   qbitai: Volatile<boolean>
@@ -125,8 +126,8 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647
 const DEFAULT_CONFIG: DefaultConfig = {
   aieraFeedUrl: 'https://aiera.com.cn/feed/',
   aiera: true,
-  jiqizhixinApiUrl: 'https://www.jiqizhixin.com/api/article_library/articles.json?sort=time&page=1',
-  jiqizhixinLookupPages: DEFAULT_JIQIZHIXIN_LOOKUP_PAGES,
+  jiqizhixinToken: '',
+  jiqizhixinCacheMs: DEFAULT_JIQIZHIXIN_CACHE_MS,
   jiqizhixin: true,
   qbitFeedUrl: 'https://www.qbitai.com/feed/',
   qbitai: true,
@@ -153,8 +154,8 @@ const DEFAULT_CONFIG: DefaultConfig = {
 export const Config = Schema.object({
   aieraFeedUrl: Schema.string().default(DEFAULT_CONFIG.aieraFeedUrl),
   aiera: Schema.boolean().default(DEFAULT_CONFIG.aiera).volatile(),
-  jiqizhixinApiUrl: Schema.string().default(DEFAULT_CONFIG.jiqizhixinApiUrl),
-  jiqizhixinLookupPages: Schema.number().default(DEFAULT_CONFIG.jiqizhixinLookupPages),
+  jiqizhixinToken: Schema.string().max(512).pattern(/^[A-Za-z0-9_-]*$/).role('secret').default('').volatile(),
+  jiqizhixinCacheMs: Schema.number().default(DEFAULT_CONFIG.jiqizhixinCacheMs),
   jiqizhixin: Schema.boolean().default(DEFAULT_CONFIG.jiqizhixin).volatile(),
   qbitFeedUrl: Schema.string().default(DEFAULT_CONFIG.qbitFeedUrl),
   qbitai: Schema.boolean().default(DEFAULT_CONFIG.qbitai).volatile(),
@@ -189,7 +190,7 @@ function assertPositiveInteger(name: string, value: number): void {
 /** Open durable state and provide the AI Daily service. */
 export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): Promise<void> {
   assertPositiveInteger('maxFeedItems', resolved.maxFeedItems)
-  assertPositiveInteger('jiqizhixinLookupPages', resolved.jiqizhixinLookupPages)
+  assertPositiveInteger('jiqizhixinCacheMs', resolved.jiqizhixinCacheMs)
   assertPositiveInteger('maxArticleChars', resolved.maxArticleChars)
   assertPositiveInteger('requestTimeoutMs', resolved.requestTimeoutMs)
   assertPositiveInteger('maxAnalysisTokens', resolved.maxAnalysisTokens)
@@ -208,7 +209,6 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
   assertNonEmpty('model', resolved.model.get())
   assertTimeZone(resolved.timeZone)
   canonicalFeedUrl('aieraFeedUrl', resolved.aieraFeedUrl)
-  canonicalFeedUrl('jiqizhixinApiUrl', resolved.jiqizhixinApiUrl)
   canonicalFeedUrl('qbitFeedUrl', resolved.qbitFeedUrl)
 
   ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber), 'ai-daily: custom settings page')
@@ -217,6 +217,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
     return {
       aiera: resolved.aiera.get(),
       jiqizhixin: resolved.jiqizhixin.get(),
+      jiqizhixinToken: resolved.jiqizhixinToken.get(),
       qbitai: resolved.qbitai.get(),
       modelProvider: resolved.modelProvider.get(),
       model: resolved.model.get(),
@@ -230,6 +231,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
   const {
     aiera: _aiera,
     jiqizhixin: _jiqizhixin,
+    jiqizhixinToken: _jiqizhixinToken,
     qbitai: _qbitai,
     modelProvider: _modelProvider,
     model: _model,
@@ -246,6 +248,7 @@ export async function apply(ctx: Context, resolved: ReturnType<typeof Config>): 
     modelProvider: initialSettings.modelProvider,
     model: initialSettings.model,
     webSearchEnabled: initialSettings.webSearchEnabled,
+    jiqizhixinToken: initialSettings.jiqizhixinToken ?? '',
     analysisConcurrency: initialSettings.analysisConcurrency,
     researchLimits: { maxCalls: maxResearchCalls, maxResults: maxSearchResults, maxResultChars: maxResearchChars },
     ...(initialSettings.reasoningEffort === undefined ? {} : { reasoningEffort: initialSettings.reasoningEffort }),

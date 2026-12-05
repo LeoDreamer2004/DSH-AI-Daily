@@ -15,6 +15,8 @@ export const AI_DAILY_RPC_ENDPOINTS = [
   'operation-status',
   'reanalyze',
   'article',
+  'jiqizhixin-status',
+  'test-jiqizhixin',
 ] as const
 
 export type AiDailyRpcEndpoint = (typeof AI_DAILY_RPC_ENDPOINTS)[number]
