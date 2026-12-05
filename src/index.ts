@@ -145,7 +145,7 @@ const DEFAULT_CONFIG: DefaultConfig = {
   modelTimeoutMs: 120_000,
   maxArticlesPerRefresh: 20,
   timeZone: 'Asia/Shanghai',
-  automaticRefresh: true,
+  automaticRefresh: process.env.AI_DAILY_AUTOMATIC_REFRESH !== 'false',
   dailyHour: 8,
   dailyMinute: 0,
   schedulerCheckIntervalMs: 60_000,

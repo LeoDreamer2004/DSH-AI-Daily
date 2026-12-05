@@ -25,7 +25,7 @@ pnpm web
 
 设置页可选并行总结数量（`analysisConcurrency`，1–8，默认 3），从下一轮总结或重试队列生效。同一媒体的文章并行处理，不同媒体分批进行，确保跨媒体去重引用已完成的文章；每篇文章独立显示进度并即时入库。失败文章仍需显式重试，爬取不会自动总结。
 
-`cordis.patch.yml` 是插件 bundle 的加载配置，不是对 Harness 源码的修改。它注册 AI 日报，并将网页正文字符上限从 Harness 默认的 100,000 提高到 1,000,000，以容纳资讯页和 API 正文。启动脚本不使用命令行 `--patch`，避免覆盖设置页保存的配置。`AI_DAILY_AUTOMATIC_REFRESH=false` 可关闭默认的自动刷新；profile 中显式保存的设置优先。
+`cordis.patch.yml` 是静态的插件 bundle 加载配置，不是对 Harness 源码的修改。它注册 AI 日报，并将网页正文字符上限从 Harness 默认的 100,000 提高到 1,000,000，以容纳资讯页和 API 正文。启动脚本不使用命令行 `--patch`，避免覆盖设置页保存的配置。插件在加载时读取 `AI_DAILY_AUTOMATIC_REFRESH=false`，将自动刷新默认值设为布尔值 `false`；profile 中显式保存的布尔设置优先。旧版 Desktop 配置若将该环境变量表达式保存成字符串，需删除这一条 `automaticRefresh` 覆盖后重载插件。
 
 机器之心已切换到官方授权 RSS。在设置页机器之心一行输入 Token，离开输入框时保存；“测试”会先保存再检查连接。Token 使用 Harness 的 secret 字段，设置读取不返回密钥。测试和爬取共用持久化缓存（`jiqizhixinCacheMs`，默认 60 分钟），总结直接读取本地正文，重复测试与重启不会重复请求。Pro 会员预览不进入文章队列。已有文章 ID、已读状态与总结保留；旧失败文章需先爬取补充正文，再显式重试。旧的 `jiqizhixinApiUrl`、`jiqizhixinLookupPages` 配置与 JSON 解析导出已移除。
 

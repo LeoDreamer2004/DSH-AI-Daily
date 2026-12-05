@@ -5,5 +5,3 @@
 - insert:
     - id: ai-daily
       name: dsh-ai-daily
-      config:
-        automaticRefresh: !!js "process.env.AI_DAILY_AUTOMATIC_REFRESH !== 'false'"
