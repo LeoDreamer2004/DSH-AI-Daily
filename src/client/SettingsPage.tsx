@@ -151,7 +151,15 @@ export function SettingsPage(props: SettingsPageProps) {
                         className={css.tokenFeedback}
                         data-error={state.jiqizhixin?.error === undefined ? undefined : 'true'}
                         aria-live="polite"
-                      >{tokenFeedback(state.jiqizhixin, t)}</small>
+                      >
+                        {tokenFeedback(state.jiqizhixin, t)}{' '}
+                        <a
+                          className={css.tokenLink}
+                          href="https://www.jiqizhixin.com/data-service"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >{t('settings.token.dataService')}</a>
+                      </small>
                     </div>
                   ) : null}
                 </div>
