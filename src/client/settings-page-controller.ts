@@ -1,4 +1,4 @@
-import type { ClientRemote, ModelCatalog, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ClientRemote, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AiDailySettings } from '../settings-contract.js'
@@ -42,7 +42,8 @@ export interface SettingsPageInjected {
   readonly testJiqizhixin: () => void
 }
 
-type ModelCatalogRemote = Pick<ClientRemote['session'], 'modelCatalog'>
+type ModelCatalogRemote = Pick<ClientRemote['models'], 'catalog'>
+type ModelCatalog = Extract<Awaited<ReturnType<ModelCatalogRemote['catalog']>>, { ok: true }>['value']
 
 function publicSettings(settings: AiDailySettings | undefined): AiDailySettings | undefined {
   if (settings === undefined) return undefined
@@ -227,7 +228,7 @@ export class SettingsPageController {
     this.catalogError = undefined
     this.publish()
     try {
-      const response = await this.remote.modelCatalog()
+      const response = await this.remote.catalog()
       if (this.disposed || generation !== this.catalogGeneration) return
       if (!response.ok) throw new Error(response.error.message)
       this.catalog = response.value

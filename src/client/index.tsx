@@ -16,7 +16,7 @@ import { SettingsPage } from './SettingsPage.js'
 import { SettingsPageController } from './settings-page-controller.js'
 
 /** Client services and slots required by the dashboard contribution. */
-export const inject = ['connection', 'slots', 'locale', 'remote', 'remote.session', 'configForms']
+export const inject = ['connection', 'slots', 'locale', 'remote', 'remote.models', 'configForms']
 
 /** Register the sidebar trigger and full-screen dashboard overlay. */
 export function apply(ctx: ClientContext): void {
@@ -24,7 +24,7 @@ export function apply(ctx: ClientContext): void {
   const controller = new DashboardController(connection.rpc)
   const settings = new SettingsPageController(
     ctx.configForms.get<AiDailySettings>(AI_DAILY_SETTINGS_NAMESPACE),
-    ctx.remote.session,
+    ctx.remote.models,
     connection.rpc,
   )
   const injectDashboard = () => controller.inject()

@@ -1,3 +1,4 @@
+import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { describe, expect, it, vi } from 'vitest'
@@ -5,6 +6,27 @@ import { SettingsPageController } from '../src/client/settings-page-controller.j
 import type { AiDailySettings } from '../src/settings-contract.js'
 
 const rpc = { call: vi.fn(async () => ({ ok: true, value: { configured: false } })) } as Pick<ClientConnectionRpc, 'call'>
+type CatalogResult = Awaited<ReturnType<ClientRemote['models']['catalog']>>
+
+function catalogResult(provider: string): CatalogResult {
+  return {
+    ok: true,
+    value: {
+      default: { provider, model: 'news-model' }, routableProviders: [provider],
+      groups: [{ id: provider, name: provider, models: [{
+        id: 'news-model', name: 'News model', reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+      }] }],
+      failures: [{ id: 'unavailable-provider', name: 'Unavailable provider', message: 'Provider unavailable' }],
+    },
+  }
+}
+
+function newsSettings(): AiDailySettings {
+  return {
+    aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'saved-provider', model: 'saved-model',
+    webSearchEnabled: false, analysisConcurrency: 3,
+  }
+}
 
 function memoryScope(initial: AiDailySettings): ConfigForm<AiDailySettings> {
   let snapshot: ConfigFormSnapshot<AiDailySettings> = {
@@ -45,12 +67,67 @@ function memoryScope(initial: AiDailySettings): ConfigForm<AiDailySettings> {
 }
 
 describe('SettingsPageController', () => {
+  it('shows a failed model request and recovers through a manual catalog reload', async () => {
+    const scope = memoryScope(newsSettings())
+    const catalog = vi.fn<ClientRemote['models']['catalog']>()
+      .mockRejectedValueOnce(new Error('Model directory unavailable'))
+      .mockResolvedValueOnce(catalogResult('recovered-provider'))
+    const controller = new SettingsPageController(scope, { catalog }, rpc)
+    try {
+      await controller.loadCatalog()
+      expect(controller.store.getSnapshot()).toMatchObject({ catalogStatus: 'error', catalogError: 'Model directory unavailable' })
+      await controller.loadCatalog()
+      expect(controller.store.getSnapshot()).toMatchObject({
+        catalogStatus: 'ready', catalog: { groups: [{ id: 'recovered-provider' }], failures: [{ id: 'unavailable-provider' }] },
+      })
+      expect(controller.store.getSnapshot().catalogError).toBeUndefined()
+      expect(scope.getSnapshot().value).toEqual(newsSettings())
+    } finally { controller.dispose() }
+  })
+
+  it('coalesces repeated loads and ignores responses from an earlier Host generation', async () => {
+    const old = Promise.withResolvers<CatalogResult>()
+    const fresh = Promise.withResolvers<CatalogResult>()
+    const catalog = vi.fn<ClientRemote['models']['catalog']>()
+      .mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise)
+    const controller = new SettingsPageController(memoryScope(newsSettings()), { catalog }, rpc)
+    const loading = controller.loadCatalog()
+    try {
+      await controller.loadCatalog()
+      expect(catalog).toHaveBeenCalledOnce()
+      controller.refreshCatalog()
+      expect(catalog).toHaveBeenCalledTimes(2)
+      fresh.resolve(catalogResult('fresh-provider'))
+      await vi.waitFor(() => { expect(controller.store.getSnapshot()).toMatchObject({ catalogStatus: 'ready', catalog: { groups: [{ id: 'fresh-provider' }] } }) })
+      old.resolve(catalogResult('old-provider'))
+      await loading
+      expect(controller.store.getSnapshot().catalog?.groups[0]?.id).toBe('fresh-provider')
+    } finally {
+      old.resolve(catalogResult('old-provider'))
+      fresh.resolve(catalogResult('fresh-provider'))
+      await loading
+      controller.dispose()
+    }
+  })
+
+  it('does not publish a catalog that completes after disposal', async () => {
+    const pending = Promise.withResolvers<CatalogResult>()
+    const catalog = vi.fn<ClientRemote['models']['catalog']>(() => pending.promise)
+    const controller = new SettingsPageController(memoryScope(newsSettings()), { catalog }, rpc)
+    const loading = controller.loadCatalog()
+    const before = controller.store.getSnapshot()
+    controller.dispose()
+    pending.resolve(catalogResult('late-provider'))
+    await loading
+    expect(controller.store.getSnapshot()).toBe(before)
+  })
+
   it('saves a token before testing, coalesces blur and click writes, and never republishes its saved value', async () => {
     const scope = memoryScope({ ...{ aiera: true, jiqizhixin: true, qbitai: true }, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3 })
     const set = vi.spyOn(scope, 'set')
     const result = { articleCount: 2, skippedPreviewCount: 1, cached: true, fetchedAt: '2026-12-05T10:00:00Z' }
     const call = vi.fn<ClientConnectionRpc['call']>(async () => ({ ok: true, value: result }))
-    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    const controller = new SettingsPageController(scope, { catalog: vi.fn<ClientRemote['models']['catalog']>() }, { call })
     controller.inject().setJiqizhixinTokenDraft(' test-secret ')
     controller.inject().saveJiqizhixinToken()
     controller.inject().testJiqizhixin()
@@ -67,7 +144,7 @@ describe('SettingsPageController', () => {
     const scope = memoryScope({ aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3 })
     vi.spyOn(scope, 'set').mockResolvedValue(false)
     const call = vi.fn<ClientConnectionRpc['call']>()
-    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    const controller = new SettingsPageController(scope, { catalog: vi.fn<ClientRemote['models']['catalog']>() }, { call })
     controller.inject().setJiqizhixinTokenDraft('test-secret')
     controller.inject().testJiqizhixin()
     await vi.waitFor(() => { expect(controller.store.getSnapshot().jiqizhixin?.error).toBe('SAVE_FAILED') })
@@ -81,7 +158,7 @@ describe('SettingsPageController', () => {
     const call = vi.fn<ClientConnectionRpc['call']>(async (_channel, endpoint) => endpoint === 'ai-daily.jiqizhixin-status'
       ? { ok: true, value: { configured: true } }
       : { ok: false, error: { code: 'RATE_LIMITED', message: 'Sensitive upstream diagnostic', details: {} } })
-    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, { call })
+    const controller = new SettingsPageController(scope, { catalog: vi.fn<ClientRemote['models']['catalog']>() }, { call })
     await controller.loadJiqizhixinStatus()
     expect(controller.store.getSnapshot().jiqizhixin?.configured).toBe(true)
     controller.inject().testJiqizhixin()
@@ -94,7 +171,7 @@ describe('SettingsPageController', () => {
     const scope = memoryScope({
       aiera: true, jiqizhixin: true, qbitai: true, modelProvider: 'test', model: 'test', webSearchEnabled: false, analysisConcurrency: 3,
     })
-    const controller = new SettingsPageController(scope, { modelCatalog: vi.fn() } as never, rpc)
+    const controller = new SettingsPageController(scope, { catalog: vi.fn<ClientRemote['models']['catalog']>() }, rpc)
     controller.inject().setAnalysisConcurrency(5)
     await vi.waitFor(() => { expect(scope.getSnapshot().value?.analysisConcurrency).toBe(5) })
     controller.inject().setWebSearchEnabled(true)
@@ -130,8 +207,8 @@ describe('SettingsPageController', () => {
       },
     }
     const controller = new SettingsPageController(scope, {
-      modelCatalog: vi.fn(),
-    } as never, rpc)
+      catalog: vi.fn<ClientRemote['models']['catalog']>(),
+    }, rpc)
 
     controller.inject().setSourceEnabled('qbitai', false)
 
@@ -154,7 +231,7 @@ describe('SettingsPageController', () => {
       modelProvider: 'deepseek-official',
       model: 'deepseek-v4-flash',
     })
-    const modelCatalog = vi.fn(async () => ({
+    const catalog = vi.fn<ClientRemote['models']['catalog']>(async () => ({
       ok: true as const,
       value: {
         default: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
@@ -163,9 +240,10 @@ describe('SettingsPageController', () => {
         failures: [],
       },
     }))
-    const controller = new SettingsPageController(scope, { modelCatalog } as never, rpc)
+    const controller = new SettingsPageController(scope, { catalog }, rpc)
 
     await controller.loadCatalog()
+    expect(catalog).toHaveBeenCalledExactlyOnceWith()
     expect(controller.store.getSnapshot()).toMatchObject({ catalogStatus: 'ready' })
 
     controller.inject().selectModel({
@@ -200,8 +278,8 @@ describe('SettingsPageController', () => {
       set: async () => false,
     }
     const controller = new SettingsPageController(scope, {
-      modelCatalog: vi.fn(),
-    } as never, rpc)
+      catalog: vi.fn<ClientRemote['models']['catalog']>(),
+    }, rpc)
 
     controller.inject().setSourceEnabled('qbitai', false)
 

@@ -21,7 +21,7 @@ pnpm install
 pnpm web
 ```
 
-启动脚本通过 Harness 插件管理入口将本项目链接到 Web profile，设置页的资料源、模型和推理强度会保存到该 profile。可用 `--profile <name>` 指定其他 profile；使用临时 `DSH_HOME` 可隔离测试设置。
+启动脚本通过 Harness 插件管理入口将本项目链接到 Web profile，设置页的资料源、模型和推理强度会保存到该 profile。模型列表通过 Harness 的 `remote.models.catalog()` 接口读取，无需创建会话。可用 `--profile <name>` 指定其他 profile；使用临时 `DSH_HOME` 可隔离测试设置。
 
 设置页可选并行总结数量（`analysisConcurrency`，1–8，默认 3），从下一轮总结或重试队列生效。同一媒体的文章并行处理，不同媒体分批进行，确保跨媒体去重引用已完成的文章；每篇文章独立显示进度并即时入库。失败文章仍需显式重试，爬取不会自动总结。
 
