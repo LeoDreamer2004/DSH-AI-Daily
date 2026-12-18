@@ -1,4 +1,5 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { WebFetchResult, WebRuntime } from '@deepseek-ai/dsh-web'
 import { extractHtmlArticle, htmlToText } from '../extraction/html.js'
 import type { ArticleDocument, ArticleSource, DiscoveredArticle } from '../types.js'
@@ -23,13 +24,13 @@ export type WordPressRssSourceErrorCode =
   | 'TRUNCATED_RESPONSE'
 
 /** Error raised when a WordPress RSS source cannot be represented safely. */
-export class WordPressRssSourceError extends Error {
+export class WordPressRssSourceError extends HarnessError {
   constructor(
-    readonly code: WordPressRssSourceErrorCode,
+    override readonly code: WordPressRssSourceErrorCode,
     message: string,
     options?: ErrorOptions,
   ) {
-    super(message, options)
+    super(message, code, options)
     this.name = 'WordPressRssSourceError'
   }
 }
@@ -218,16 +219,16 @@ export class WordPressRssSource implements ArticleSourceAdapter {
 
   constructor(
     private readonly web: Pick<WebRuntime, 'fetch'>,
-    private readonly config: WordPressRssSourceConfig,
+    protected readonly config: WordPressRssSourceConfig,
     private readonly descriptor: WordPressRssSourceDescriptor,
   ) {
     this.source = descriptor.source
   }
 
   async discover(signal?: AbortSignal): Promise<readonly DiscoveredArticle[]> {
-    const response = await this.fetch(this.config.feedUrl, signal)
+    const content = await this.fetchText(this.config.feedUrl, `${this.descriptor.label} feed`, signal)
     return parseWordPressFeed(
-      responseText(response, `${this.descriptor.label} feed`),
+      content,
       this.config.feedUrl,
       this.config.maxFeedItems,
       this.descriptor,
@@ -241,9 +242,9 @@ export class WordPressRssSource implements ArticleSourceAdapter {
     if (!hasAllowedHostname(article.canonicalUrl, this.descriptor.allowedHostnames)) {
       throw new TypeError(`${this.descriptor.label}Source cannot read an article outside its publisher domain`)
     }
-    const response = await this.fetch(article.canonicalUrl, signal)
+    const content = await this.fetchText(article.canonicalUrl, `${this.descriptor.label} article`, signal, true)
     const extracted = extractHtmlArticle(
-      responseText(response, `${this.descriptor.label} article`, true),
+      content,
       this.config.maxArticleChars,
     )
     if (extracted.content === '') {
@@ -263,11 +264,18 @@ export class WordPressRssSource implements ArticleSourceAdapter {
     }
   }
 
-  private fetch(url: string, signal?: AbortSignal): Promise<WebFetchResult> {
+  /** Retrieve bounded source text; article callers may accept a truncated page with a complete article element. */
+  protected async fetchText(
+    url: string,
+    resource: string,
+    signal?: AbortSignal,
+    allowCompleteTruncatedArticle = false,
+  ): Promise<string> {
     const timeoutSignal = AbortSignal.timeout(this.config.requestTimeoutMs)
     const combinedSignal = signal === undefined
       ? timeoutSignal
       : AbortSignal.any([signal, timeoutSignal])
-    return this.web.fetch({ url }, combinedSignal)
+    const response = await this.web.fetch({ url }, combinedSignal)
+    return responseText(response, resource, allowCompleteTruncatedArticle)
   }
 }

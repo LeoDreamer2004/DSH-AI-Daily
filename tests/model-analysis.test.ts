@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { LlmArticleAnalyzer, parseArticleAnalysisOutput } from '../src/analysis/model.js'
 import type { ArticleDocument, ArticleId, PeerNewsContext } from '../src/types.js'
@@ -173,7 +174,36 @@ describe('LlmArticleAnalyzer', () => {
 
     await expect(analyzer.analyze(article, peerNews)).rejects.toMatchObject({
       code: 'MODEL_DOWN',
-      message: 'model unavailable',
+      message: 'ai-daily: model request failed (test-provider / test-model): model unavailable',
     })
+  })
+
+  it('identifies the selected model when a request throws before producing a response', async () => {
+    const failure = new HarnessError('HTTP 401: authentication failed', 'AUTHENTICATION_FAILED')
+    const analyzer = new LlmArticleAnalyzer({
+      stream: () => { throw failure },
+    }, {
+      provider: 'test-provider', model: 'test-model', maxOutputTokens: 800, timeoutMs: 5_000, timeZone: 'UTC',
+    })
+    await expect(analyzer.analyze(article, [])).rejects.toMatchObject({
+      code: 'AUTHENTICATION_FAILED',
+      cause: failure,
+      message: 'ai-daily: model request failed (test-provider / test-model): HTTP 401: authentication failed',
+    })
+  })
+
+  it('preserves cancellation during a model stream', async () => {
+    const controller = new AbortController()
+    const reason = new Error('Caller cancelled')
+    const analyzer = new LlmArticleAnalyzer({
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: 'Partial response' }
+        controller.abort(reason)
+        controller.signal.throwIfAborted()
+      },
+    }, {
+      provider: 'test-provider', model: 'test-model', maxOutputTokens: 800, timeoutMs: 5_000, timeZone: 'UTC',
+    })
+    await expect(analyzer.analyze(article, [], controller.signal)).rejects.toBe(reason)
   })
 })

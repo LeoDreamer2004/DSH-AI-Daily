@@ -8,6 +8,12 @@ afterEach(() => {
 })
 
 describe('portable plugin configuration', () => {
+  it('uses the QbitAI posts API by default while retaining explicit RSS URLs', async () => {
+    const { Config } = await import('../src/index.js')
+    expect(Config({}).qbitFeedUrl).toBe('https://www.qbitai.com/wp-json/wp/v2/posts')
+    expect(Config({ qbitFeedUrl: 'https://www.qbitai.com/feed/' }).qbitFeedUrl).toBe('https://www.qbitai.com/feed/')
+  })
+
   it('ships a static bundle that delegates automatic crawling to the plugin defaults', async () => {
     const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
     expect(patch).not.toContain('!!js')

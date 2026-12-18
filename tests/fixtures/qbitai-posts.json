@@ -1,0 +1,29 @@
+[
+  {
+    "link": "https://www.qbitai.com/2026/12/517852.html?utm_source=api",
+    "title": { "rendered": "<em>New research</em> &amp; applications" },
+    "date": "2026-12-18T08:55:23",
+    "date_gmt": "2026-12-18T00:55:23",
+    "excerpt": { "rendered": "<p>Evidence from a new study.</p>" }
+  },
+  {
+    "link": "https://www.qbitai.com/2026/12/517852.html",
+    "title": { "rendered": "Duplicate link" },
+    "date_gmt": "2026-12-18T00:55:23"
+  },
+  {
+    "link": "https://www.qbitai.com/2026/12/517829.html",
+    "title": { "rendered": "Earlier research article" },
+    "date_gmt": "2026-12-17T11:50:19"
+  },
+  {
+    "link": "https://qbitai.com.example.test/article",
+    "title": { "rendered": "External link" },
+    "date_gmt": "2026-12-18T00:55:23"
+  },
+  {
+    "link": "https://www.qbitai.com/invalid-date.html",
+    "title": { "rendered": "Invalid publication date" },
+    "date_gmt": "not-a-date"
+  }
+]

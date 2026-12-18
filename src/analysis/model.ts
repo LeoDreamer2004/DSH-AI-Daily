@@ -1,4 +1,4 @@
-import { BlockAssembler, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createUserMessage, HarnessError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, LlmRuntime, RequestMessage } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { dateInTimeZone } from '../digest.js'
@@ -89,13 +89,16 @@ export interface ArticleAnalysisEngine {
   ): Promise<ArticleAnalysis>
 }
 
-function terminalError(finish: FinishReason): Error | undefined {
+function terminalError(finish: FinishReason, route: string): Error | undefined {
   switch (finish.kind) {
     case 'stop': return undefined
     case 'error':
     case 'aborted': {
-      const error = new Error(finish.failure.message) as Error & { code?: string }
-      error.code = finish.failure.code
+      const error = new HarnessError(
+        `ai-daily: model request failed (${route}): ${finish.failure.message}`,
+        finish.failure.code,
+      )
+      if (finish.kind === 'aborted') error.name = 'AbortError'
       return error
     }
     case 'max-tokens': return new Error('ai-daily: article analysis reached the output token limit')
@@ -186,23 +189,32 @@ export class LlmArticleAnalyzer implements ArticleAnalysisEngine {
       source: { kind: 'ai-daily' },
     })]
     let assembler: BlockAssembler
+    const route = `${this.config.provider} / ${this.config.model}`
     for (;;) {
       assembler = new BlockAssembler()
       const tools = research?.tools() ?? []
-      for await (const chunk of this.llm.stream({
-        provider: this.config.provider,
-        model: this.config.model,
-        ...(this.config.reasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: ReasoningEffortId(this.config.reasoningEffort) }),
-        messages: [...messages],
-        system: systemPrompt(dateInTimeZone(this.clock(), this.config.timeZone), this.config.timeZone),
-        maxTokens: this.config.maxOutputTokens,
-        signal: operationSignal,
-        ...(tools.length === 0 ? {} : { tools }),
-      })) {
+      try {
+        for await (const chunk of this.llm.stream({
+          provider: this.config.provider,
+          model: this.config.model,
+          ...(this.config.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: ReasoningEffortId(this.config.reasoningEffort) }),
+          messages: [...messages],
+          system: systemPrompt(dateInTimeZone(this.clock(), this.config.timeZone), this.config.timeZone),
+          maxTokens: this.config.maxOutputTokens,
+          signal: operationSignal,
+          ...(tools.length === 0 ? {} : { tools }),
+        })) {
+          operationSignal.throwIfAborted()
+          assembler.push(chunk)
+        }
+      } catch (error) {
         operationSignal.throwIfAborted()
-        assembler.push(chunk)
+        if (error instanceof Error && error.name === 'AbortError') throw error
+        const code = error instanceof HarnessError ? error.code : 'MODEL_REQUEST_FAILED'
+        const message = error instanceof Error ? error.message : String(error)
+        throw new HarnessError(`ai-daily: model request failed (${route}): ${message}`, code, { cause: error })
       }
       operationSignal.throwIfAborted()
       const blocks = assembler.blocks()
@@ -221,7 +233,7 @@ export class LlmArticleAnalyzer implements ArticleAnalysisEngine {
         for (const call of calls) messages.push(await research.execute(call, operationSignal))
         continue
       }
-      const failure = terminalError(assembler.finish)
+      const failure = terminalError(assembler.finish, route)
       if (failure !== undefined) throw failure
       if (blocks.some(block => block.type !== 'text' && block.type !== 'reasoning')) {
         throw new Error('ai-daily: article analysis returned unsupported content')

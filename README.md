@@ -25,6 +25,10 @@ pnpm web
 
 设置页可选并行总结数量（`analysisConcurrency`，1–8，默认 3），从下一轮总结或重试队列生效。同一媒体的文章并行处理，不同媒体分批进行，确保跨媒体去重引用已完成的文章；每篇文章独立显示进度并即时入库。失败文章仍需显式重试，爬取不会自动总结。
 
+量子位默认通过官方 WordPress 文章 API 获取最新列表，避免 RSS 缓存落后于官网；`qbitFeedUrl` 也继续接受显式配置的 RSS 地址。API 单次最多读取 100 篇，并受 `maxFeedItems` 限制，日期使用 `date_gmt` 转为 UTC；文章 URL 与已有 RSS 记录一致，不会因此重复阅读。列表中只显示所选日期的文章。
+
+总结请求失败会显示所选模型路由。若出现 `401 / 1000`，先在 Harness「模型」设置中核对该路由的 API Key 和接口地址，再使用文章上的重试按钮或「重试错误」；重新爬取不会重试这些总结失败的文章，也不需要更换资讯源 Token。
+
 `cordis.patch.yml` 是静态的插件 bundle 加载配置，不是对 Harness 源码的修改。它注册 AI 日报，并将网页正文字符上限从 Harness 默认的 100,000 提高到 1,000,000，以容纳资讯页和 API 正文。启动脚本不使用命令行 `--patch`，避免覆盖设置页保存的配置。插件在加载时读取 `AI_DAILY_AUTOMATIC_REFRESH=false`，将自动刷新默认值设为布尔值 `false`；profile 中显式保存的布尔设置优先。旧版 Desktop 配置若将该环境变量表达式保存成字符串，需删除这一条 `automaticRefresh` 覆盖后重载插件。
 
 机器之心已切换到[官方数据服务](https://www.jiqizhixin.com/data-service)的授权 RSS，设置页的缓存提示后也提供此链接。在设置页机器之心一行输入 Token，离开输入框时保存；“测试”会先保存再检查连接。Token 使用 Harness 的 secret 字段，设置读取不返回密钥。测试和爬取共用持久化缓存（`jiqizhixinCacheMs`，默认 60 分钟），总结直接读取本地正文，重复测试与重启不会重复请求。Pro 会员预览不进入文章队列。已有文章 ID、已读状态与总结保留；旧失败文章需先爬取补充正文，再显式重试。旧的 `jiqizhixinApiUrl`、`jiqizhixinLookupPages` 配置与 JSON 解析导出已移除。

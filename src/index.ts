@@ -63,7 +63,7 @@ export interface Config {
   readonly jiqizhixinCacheMs?: number
   /** Whether Machine Heart discovery is enabled. */
   readonly jiqizhixin?: boolean
-  /** QbitAI WordPress RSS feed URL. */
+  /** QbitAI discovery URL: official WordPress posts API by default, or an explicit RSS URL. */
   readonly qbitFeedUrl?: string
   /** Whether QbitAI discovery is enabled. */
   readonly qbitai?: boolean
@@ -129,7 +129,7 @@ const DEFAULT_CONFIG: DefaultConfig = {
   jiqizhixinToken: '',
   jiqizhixinCacheMs: DEFAULT_JIQIZHIXIN_CACHE_MS,
   jiqizhixin: true,
-  qbitFeedUrl: 'https://www.qbitai.com/feed/',
+  qbitFeedUrl: 'https://www.qbitai.com/wp-json/wp/v2/posts',
   qbitai: true,
   maxFeedItems: 50,
   maxArticleChars: 50_000,
