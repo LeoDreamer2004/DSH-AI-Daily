@@ -12,13 +12,13 @@ import {
   LinkIconRegular,
   MarkdownText,
   type MarkdownLabels,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   InjectFace,
   PropsLocale,
   PropsRuntime,
   TranslateNS,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {

@@ -11,7 +11,7 @@ const externalModules = new Set([
   'react/jsx-runtime',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
 ])
 
 function cssExportName(local: string): string {

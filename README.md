@@ -23,6 +23,8 @@ pnpm web
 
 启动脚本通过 Harness 插件管理入口将本项目链接到 Web profile，设置页的资料源、模型和推理强度会保存到该 profile。模型列表通过 Harness 的 `remote.models.catalog()` 接口读取，无需创建会话。可用 `--profile <name>` 指定其他 profile；使用临时 `DSH_HOME` 可隔离测试设置。
 
+AI 日报入口位于侧栏底部。使用本地链接安装时，更新插件后请完全退出并重启 Harness。若升级后入口消失，可在构建过同级 Harness 仓库后运行 `pnpm test tests/package-metadata.test.ts`，用 Harness 的启动检查确认当前版本是否接受插件声明的依赖范围。
+
 设置页可选并行总结数量（`analysisConcurrency`，1–8，默认 3），从下一轮总结或重试队列生效。同一媒体的文章并行处理，不同媒体分批进行，确保跨媒体去重引用已完成的文章；每篇文章独立显示进度并即时入库。失败文章仍需显式重试，爬取不会自动总结。
 
 量子位默认通过官方 WordPress 文章 API 获取最新列表，避免 RSS 缓存落后于官网；`qbitFeedUrl` 也继续接受显式配置的 RSS 地址。API 单次最多读取 100 篇，并受 `maxFeedItems` 限制，日期使用 `date_gmt` 转为 UTC；文章 URL 与已有 RSS 记录一致，不会因此重复阅读。列表中只显示所选日期的文章。

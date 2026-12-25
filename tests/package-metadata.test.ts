@@ -1,11 +1,17 @@
 import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { load } from 'cheerio'
 import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 
-describe('plugin display resources', () => {
+describe('plugin manifest', () => {
+  it('passes the linked Harness startup check without a version exemption', () => {
+    const manifest = JSON.parse(readFileSync(require.resolve('dsh-ai-daily/package.json'), 'utf8'))
+    expect(evaluatePluginCompatibility(manifest)).toBeUndefined()
+  })
+
   it('exports localized metadata and includes it in the published package', () => {
     const manifest = JSON.parse(readFileSync(require.resolve('dsh-ai-daily/package.json'), 'utf8'))
     expect(manifest.files).toContain('locale/*.json')

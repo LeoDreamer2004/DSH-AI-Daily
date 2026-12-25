@@ -1,5 +1,5 @@
 /** Locale namespace owned by the AI Daily dashboard. */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 export const NS = 'aiDaily'
 
@@ -228,7 +228,7 @@ export const en: Record<AiDailyLocaleKey, string> = {
 /** Key domain of the AI Daily locale namespace. */
 export type AiDailyLocaleKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** AI Daily dashboard copy. */
     'aiDaily': AiDailyLocaleKey
