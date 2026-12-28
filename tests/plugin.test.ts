@@ -30,7 +30,6 @@ describe('AI Daily plugin lifecycle', () => {
         return () => {}
       },
     } as never)
-    ctx.provide('timer', {} as never)
     ctx.provide('connection', {
       fetch: {
         register: (route: { readonly path: string }) => {

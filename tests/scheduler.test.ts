@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
-import type { AiDailyService } from '../src/service.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import { dueAutomaticRefreshDate, installAutomaticRefresh } from '../src/scheduler.js'
 
 const config = {
@@ -22,35 +21,45 @@ describe('dueAutomaticRefreshDate', () => {
     expect(dueAutomaticRefreshDate(now, config, '2026-09-06')).toBeUndefined()
     expect(dueAutomaticRefreshDate(now, { ...config, enabled: false })).toBeUndefined()
   })
+})
 
-  it('starts a due crawl without model analysis and registers a lifecycle timer', async () => {
-    let check: (() => void) | undefined
-    const dispose = vi.fn()
-    const info = vi.fn()
-    const error = vi.fn()
+describe('installAutomaticRefresh', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('crawls once per day and stops when the Cordis context is disposed', async () => {
+    vi.useFakeTimers({ now: new Date('2026-09-06T00:30:00.000Z') })
+    const ctx = new Context()
     const crawl = vi.fn(async () => ({ discoveredCount: 2, existingCount: 1 }))
-    const ctx = {
-      interval: (callback: () => void) => {
-        check = callback
-        return dispose
-      },
-      logger: { info, error },
-    } as unknown as Context
+    const levels: string[] = []
+    ctx.logger.exporter({ export: message => { levels.push(message.type) } })
 
-    expect(installAutomaticRefresh(
-      ctx,
-      { crawl } as unknown as AiDailyService,
-      config,
-      () => new Date('2026-09-06T00:30:00.000Z'),
-    )).toBe(dispose)
-    await Promise.resolve()
-    await Promise.resolve()
+    try {
+      installAutomaticRefresh(ctx, { crawl }, config)
+      expect(crawl).toHaveBeenCalledWith()
+      await vi.advanceTimersByTimeAsync(config.checkIntervalMs)
+      expect(crawl).toHaveBeenCalledOnce()
+      expect(levels).toEqual(['info'])
 
-    expect(crawl).toHaveBeenCalledOnce()
-    expect(crawl).toHaveBeenCalledWith()
-    expect(info).toHaveBeenCalledOnce()
-    check?.()
-    expect(crawl).toHaveBeenCalledOnce()
-    expect(error).not.toHaveBeenCalled()
+      vi.setSystemTime(new Date('2026-09-07T00:29:00.000Z'))
+      await vi.advanceTimersByTimeAsync(config.checkIntervalMs)
+      expect(crawl).toHaveBeenCalledTimes(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('skips the initial crawl and interval when disabled', async () => {
+    vi.useFakeTimers({ now: new Date('2026-09-06T00:30:00.000Z') })
+    const ctx = new Context()
+    const crawl = vi.fn(async () => ({ discoveredCount: 0, existingCount: 0 }))
+    try {
+      installAutomaticRefresh(ctx, { crawl }, { ...config, enabled: false })
+      expect(crawl).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

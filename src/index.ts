@@ -3,7 +3,6 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import type {} from '@deepseek-ai/cordis-plugin-timer'
 import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -49,7 +48,7 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'ai-daily'
 
 /** Services required before the persistent source service can start. */
-export const inject = ['web', 'storageDomain', 'settings', 'llm', 'tools', 'timer', 'connection'] as const
+export const inject = ['web', 'storageDomain', 'settings', 'llm', 'tools', 'connection'] as const
 
 /** Plugin configuration. */
 export interface Config {

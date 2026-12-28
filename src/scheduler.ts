@@ -61,7 +61,7 @@ export function dueAutomaticRefreshDate(
 
 /**
  * Install a process-local daily refresh loop owned by the Cordis context.
- * @param ctx - Context providing lifecycle-bound timers and logging.
+ * @param ctx - Context that owns the interval and provides logging.
  * @param service - AI Daily service receiving crawl requests.
  * @param config - Resolved automatic source-crawl policy.
  * @param clock - Clock provider used by tests and production scheduling.
@@ -69,7 +69,7 @@ export function dueAutomaticRefreshDate(
  */
 export function installAutomaticRefresh(
   ctx: Context,
-  service: AiDailyService,
+  service: Pick<AiDailyService, 'crawl'>,
   config: AutomaticRefreshConfig,
   clock: () => Date = () => new Date(),
 ): () => void {
@@ -95,5 +95,8 @@ export function installAutomaticRefresh(
   }
 
   check()
-  return ctx.interval(check, config.checkIntervalMs)
+  return ctx.effect(() => {
+    const interval = setInterval(check, config.checkIntervalMs)
+    return () => clearInterval(interval)
+  }, 'ai-daily: automatic crawl')
 }

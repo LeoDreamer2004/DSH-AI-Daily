@@ -5,15 +5,21 @@ import { load } from 'cheerio'
 import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
+const manifest = JSON.parse(readFileSync(require.resolve('dsh-ai-daily/package.json'), 'utf8'))
 
 describe('plugin manifest', () => {
   it('passes the linked Harness startup check without a version exemption', () => {
-    const manifest = JSON.parse(readFileSync(require.resolve('dsh-ai-daily/package.json'), 'utf8'))
     expect(evaluatePluginCompatibility(manifest)).toBeUndefined()
   })
 
+  it('keeps the minimum Harness version and admits future releases and prereleases', () => {
+    expect(evaluatePluginCompatibility(manifest, {}, '0.2.1-rc.1')).toBeDefined()
+    for (const version of ['0.2.1-rc.2', '0.5.0-alpha.1', '1.0.0', '2.0.0-rc.1']) {
+      expect(evaluatePluginCompatibility(manifest, {}, version)).toBeUndefined()
+    }
+  })
+
   it('exports localized metadata and includes it in the published package', () => {
-    const manifest = JSON.parse(readFileSync(require.resolve('dsh-ai-daily/package.json'), 'utf8'))
     expect(manifest.files).toContain('locale/*.json')
     for (const language of ['en', 'zh']) {
       const dictionary = JSON.parse(readFileSync(require.resolve(`dsh-ai-daily/locale/${language}.json`), 'utf8'))
@@ -23,8 +29,6 @@ describe('plugin manifest', () => {
   })
 
   it('ships a self-contained SVG within the official icon size limit', () => {
-    const manifestPath = require.resolve('dsh-ai-daily/package.json')
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     expect(manifest.icon).toBe('./icon.svg')
     expect(manifest.files).toContain('icon.svg')
     const iconPath = new URL('../icon.svg', import.meta.url)
