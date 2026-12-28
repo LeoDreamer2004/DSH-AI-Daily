@@ -1,11 +1,10 @@
 /** News glyph adapted from the user-provided Desktop/news.svg asset. */
-export function NewsIcon({ className }: { readonly className?: string | undefined }) {
+export function NewsIcon({ size }: { readonly size: number }) {
   return (
     <svg
-      className={className}
-      viewBox="0 0 1024 1024"
-      width="1em"
-      height="1em"
+      viewBox="128 128 768 768"
+      width={size}
+      height={size}
       fill="none"
       aria-hidden="true"
       focusable="false"

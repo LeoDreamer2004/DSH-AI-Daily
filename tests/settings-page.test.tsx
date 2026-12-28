@@ -91,7 +91,7 @@ describe('AI Daily settings page', () => {
       '机器之心',
       '量子位',
       '新智元',
-      null,
+      '启用联网搜索',
     ])
     expect(screen.getByText(/官方 RSS\/API/)).toBeTruthy()
     expect(screen.getByText(/若要让日报使用独立密钥/)).toBeTruthy()

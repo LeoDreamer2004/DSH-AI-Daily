@@ -132,7 +132,6 @@ export type DashboardToast =
   | { readonly kind: 'analysis'; readonly processedCount: number; readonly failedCount: number }
 
 export interface DashboardState {
-  readonly open: boolean
   readonly operation?: DashboardOperation | undefined
   readonly reanalyzingArticleId?: string | undefined
   readonly activity?: DashboardActivity | undefined
@@ -146,8 +145,8 @@ export interface DashboardState {
 /** Slot injection supplied to every AI Daily presentation entry. */
 export interface DashboardInjected {
   readonly hooks: { readonly aiDaily: SnapshotStore<DashboardState> }
-  readonly open: () => void
-  readonly close: () => void
+  readonly ensureLoaded: () => void
+  readonly dismissToast: () => void
   readonly dismissArticle: () => void
   readonly dismissMessage: () => void
   readonly load: (date?: string) => Promise<void>
@@ -157,18 +156,15 @@ export interface DashboardInjected {
   readonly crawl: (date?: string) => Promise<void>
   readonly summarize: (date?: string) => Promise<void>
   readonly retryFailures: (date?: string) => Promise<void>
-  readonly setTrigger: (element: HTMLButtonElement | null) => void
 }
 
 /** Browser-side state owner for the AI Daily dashboard. */
 export class DashboardController {
   /** Stable React-free snapshot consumed through the Slot hook adapter. */
-  readonly store: SnapshotStore<DashboardState> = createSnapshotStore({ open: false })
+  readonly store: SnapshotStore<DashboardState> = createSnapshotStore<DashboardState>({})
   private requestVersion = 0
   private operationVersion = 0
   private progressTimer: ReturnType<typeof setTimeout> | undefined
-  private toastTimer: ReturnType<typeof setTimeout> | undefined
-  private trigger: HTMLButtonElement | null = null
 
   constructor(private readonly rpc: ClientConnectionRpc) {}
 
@@ -184,8 +180,8 @@ export class DashboardController {
   inject(): DashboardInjected {
     return {
       hooks: { aiDaily: this.store },
-      open: () => { this.open() },
-      close: () => { this.close() },
+      ensureLoaded: () => { this.ensureLoaded() },
+      dismissToast: () => { this.clearToast() },
       dismissArticle: () => { this.dismissArticle() },
       dismissMessage: () => { this.dismissMessage() },
       load: date => this.load(date),
@@ -195,24 +191,14 @@ export class DashboardController {
       crawl: date => this.crawl(date),
       summarize: date => this.summarize(date),
       retryFailures: date => this.retryFailures(date),
-      setTrigger: element => { this.setTrigger(element) },
     }
   }
 
-  setTrigger(element: HTMLButtonElement | null): void {
-    this.trigger = element
-  }
-
-  open(): void {
-    this.patch({ open: true, error: undefined })
+  /** First visit loads the library. Later mounts reuse the selected date and in-flight work. */
+  ensureLoaded(): void {
     if (this.state.snapshot === undefined && this.state.activity === undefined && this.state.operation === undefined) {
       void this.load()
     }
-  }
-
-  close(): void {
-    this.patch({ open: false, selected: undefined })
-    queueMicrotask(() => { this.trigger?.focus() })
   }
 
   /** Detach the controller when its Harness client contribution is unloaded. */
@@ -222,17 +208,20 @@ export class DashboardController {
     this.stopProgressPolling()
     this.clearToast()
     this.patch({
-      open: false,
       operation: undefined,
       reanalyzingArticleId: undefined,
       activity: undefined,
       progress: undefined,
       selected: undefined,
     })
-    this.trigger = null
   }
 
   dismissArticle(): void {
+    if (this.state.activity === 'opening-article') {
+      this.requestVersion++
+      this.patch({ selected: undefined, activity: undefined })
+      return
+    }
     this.patch({ selected: undefined })
   }
 
@@ -273,8 +262,8 @@ export class DashboardController {
         ...(this.isCurrentView(viewDate) ? { snapshot: result.snapshot } : {}),
         operation: undefined,
         progress: undefined,
+        toast: { kind: 'crawl', discoveredCount: result.crawl.discoveredCount },
       })
-      this.showToast({ kind: 'crawl', discoveredCount: result.crawl.discoveredCount })
     } catch (error) {
       this.finishOperationWithError(version, error)
     } finally {
@@ -374,11 +363,11 @@ export class DashboardController {
         ...(this.isCurrentView(viewDate) ? { snapshot: result.snapshot } : {}),
         operation: undefined,
         progress: undefined,
-      })
-      this.showToast({
-        kind: 'analysis',
-        processedCount: result.analysis.processedCount,
-        failedCount: result.analysis.failedCount,
+        toast: {
+          kind: 'analysis',
+          processedCount: result.analysis.processedCount,
+          failedCount: result.analysis.failedCount,
+        },
       })
     } catch (error) {
       this.finishOperationWithError(version, error)
@@ -453,18 +442,7 @@ export class DashboardController {
     this.progressTimer = undefined
   }
 
-  private showToast(toast: DashboardToast): void {
-    this.clearToast()
-    this.patch({ toast })
-    this.toastTimer = setTimeout(() => {
-      this.toastTimer = undefined
-      this.patch({ toast: undefined })
-    }, 3_200)
-  }
-
   private clearToast(): void {
-    if (this.toastTimer !== undefined) clearTimeout(this.toastTimer)
-    this.toastTimer = undefined
     if (this.state.toast !== undefined) this.patch({ toast: undefined })
   }
 

@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 
-import { useSyncExternalStore, type ComponentProps } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useSyncExternalStore } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DashboardOverlay } from '../src/client/Dashboard.js'
+import { DashboardPage, DashboardToast } from '../src/client/Dashboard.js'
 import type { DashboardState } from '../src/client/controller.js'
 import { zh } from '../src/client/locales.js'
 import type { ArticleId } from '../src/types.js'
 
 afterEach(cleanup)
 
-function translate(key: keyof typeof zh, values?: Record<string, string | number>): string {
-  let copy: string = zh[key]
+function translate(key: string, values?: Record<string, unknown>): string {
+  const labels: Record<string, string> = zh
+  let copy = labels[key] ?? key
   for (const [name, value] of Object.entries(values ?? {})) copy = copy.replace(`{${name}}`, String(value))
   return copy
 }
@@ -25,7 +26,8 @@ function renderDashboard(state: DashboardState) {
   const summarize = vi.fn(async () => {})
   const retryFailures = vi.fn(async () => {})
   const props = {
-    close: vi.fn(),
+    ensureLoaded: vi.fn(),
+    dismissToast: vi.fn(),
     crawl,
     dismissArticle: vi.fn(),
     dismissMessage: vi.fn(),
@@ -34,13 +36,12 @@ function renderDashboard(state: DashboardState) {
     openArticle: vi.fn(),
     reanalyzeArticle: vi.fn(),
     retryFailures,
-    setTrigger: vi.fn(),
     summarize,
     useAiDaily,
     t: translate,
-  } as unknown as ComponentProps<typeof DashboardOverlay>
-  render(<DashboardOverlay {...props} />)
-  return { crawl, retryFailures, summarize }
+  }
+  render(<><DashboardPage {...props} /><DashboardToast {...props} /></>)
+  return { ...props, store }
 }
 
 function emptySnapshot(date = '2026-09-07') {
@@ -62,34 +63,79 @@ function emptySnapshot(date = '2026-09-07') {
 }
 
 describe('AI Daily dashboard queue', () => {
-  it('uses a natural completion message when a crawl finds no new articles', () => {
+  it('uses the shared completion toast when a crawl finds no new articles', () => {
     renderDashboard({
-      open: true,
       toast: { kind: 'crawl', discoveredCount: 0 },
       snapshot: emptySnapshot(),
     })
 
-    expect(screen.getByRole('status').textContent).toContain('没有新增的文章。')
-    expect(screen.getByRole('status').textContent).not.toContain('新增 0 篇')
+    expect(screen.getByRole('alert').textContent).toContain('没有新增的文章。')
+    expect(screen.getByRole('alert').textContent).not.toContain('新增 0 篇')
   })
 
-  it('keeps the selected date in the digest and starts crawling from the queue panel', () => {
+  it('renders in the main panel without a dialog and uses the selected date for crawling', () => {
     const { crawl } = renderDashboard({
-      open: true,
       snapshot: emptySnapshot('2026-09-05'),
     })
 
-    expect(screen.getByRole('dialog').textContent).not.toContain('刷新今天')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'AI 日报' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: '关闭 AI 日报' })).toBeNull()
     expect((screen.getByLabelText('日报日期') as HTMLInputElement).value).toBe('2026-09-05')
     fireEvent.click(screen.getByRole('button', { name: '爬取所有文章' }))
     expect(crawl).toHaveBeenCalledWith('2026-09-05')
+  })
+
+  it('offers a retry after the initial request fails without showing empty lists', () => {
+    const { ensureLoaded } = renderDashboard({ error: 'Snapshot unavailable' })
+    expect(screen.getByRole('alert').textContent).toContain('Snapshot unavailable')
+    expect(screen.queryByText('待读队列为空')).toBeNull()
+    expect(ensureLoaded).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(ensureLoaded).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns from the reader to the selected category and focused article', () => {
+    const item = {
+      id: 'a'.repeat(64) as ArticleId,
+      title: 'Paper title',
+      source: 'aiera' as const,
+      url: 'https://example.com/paper',
+      category: 'latest-papers' as const,
+      importanceScore: 80,
+      importanceReason: 'Relevant paper',
+      summary: 'Short summary',
+    }
+    const snapshot = emptySnapshot()
+    const { store, openArticle, dismissArticle } = renderDashboard({
+      snapshot: { ...snapshot, digest: { ...snapshot.digest, articles: [item] } },
+    })
+    const papers = screen.getByRole('button', { name: /最新论文/ })
+    fireEvent.click(papers)
+    const opener = screen.getByRole('button', { name: /Paper title/ })
+    opener.focus()
+    fireEvent.click(opener)
+    expect(openArticle).toHaveBeenCalledWith(item.id)
+    act(() => store.set({
+      ...store.getSnapshot(),
+      selected: {
+        ...item, processedAt: '2026-09-07T02:00:00Z', duplicateOfCount: 0,
+        modelProvider: 'provider', model: 'model', detailedSummary: 'Article details',
+      },
+    }))
+    expect(screen.getByRole('article').textContent).toContain('Article details')
+    expect(screen.queryByRole('heading', { name: 'AI 日报' })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: '返回日报' }), { key: 'Escape' })
+    expect(dismissArticle).toHaveBeenCalledOnce()
+    act(() => store.set({ ...store.getSnapshot(), selected: undefined }))
+    expect(papers.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(opener)
   })
 
   it('shows pending and failed articles together and retries all errors with one action', () => {
     const pendingId = 'a'.repeat(64) as ArticleId
     const failedId = 'b'.repeat(64) as ArticleId
     const { retryFailures, summarize } = renderDashboard({
-      open: true,
       snapshot: {
         ...emptySnapshot(),
         queue: [{
@@ -125,7 +171,6 @@ describe('AI Daily dashboard queue', () => {
     const searchingId = 'd'.repeat(64) as ArticleId
     const waitingId = 'e'.repeat(64) as ArticleId
     renderDashboard({
-      open: true,
       operation: 'summarize',
       progress: {
         operation: 'summarize',

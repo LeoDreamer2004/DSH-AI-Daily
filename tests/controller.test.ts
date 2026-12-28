@@ -92,7 +92,7 @@ describe('DashboardController background requests', () => {
     })
   })
 
-  it('keeps summary generation active after the dashboard closes and accepts its result', async () => {
+  it('keeps summary generation active when the page unsubscribes and accepts its result', async () => {
     const pending = deferred<unknown>()
     const selectedSnapshot = {
       ...emptySnapshot,
@@ -108,11 +108,14 @@ describe('DashboardController background requests', () => {
     const controller = new DashboardController(rpc)
 
     await controller.load('2026-09-05')
+    const listener = vi.fn()
+    const unsubscribe = controller.subscribe(listener)
     const summary = controller.summarize('2026-09-05')
     expect(controller.getSnapshot()).toMatchObject({ operation: 'summarize' })
 
-    controller.close()
-    expect(controller.getSnapshot()).toMatchObject({ open: false, operation: 'summarize' })
+    unsubscribe()
+    listener.mockClear()
+    expect(controller.getSnapshot().operation).toBe('summarize')
 
     pending.resolve({
       ok: true,
@@ -127,8 +130,8 @@ describe('DashboardController background requests', () => {
     })
     await summary
 
+    expect(listener).not.toHaveBeenCalled()
     expect(controller.getSnapshot()).toMatchObject({
-      open: false,
       operation: undefined,
       snapshot: selectedSnapshot,
       toast: { kind: 'analysis', processedCount: 0, failedCount: 0 },
@@ -178,39 +181,34 @@ describe('DashboardController background requests', () => {
     })
   })
 
-  it('automatically dismisses completion toasts without changing dashboard content', async () => {
-    vi.useFakeTimers()
-    try {
-      const rpc = {
-        call: vi.fn(async (_channel: string, endpoint: string) => {
-          if (endpoint === aiDailyRpcMethod('crawl')) {
-            return {
-              ok: true,
-              value: {
-                crawl: { discoveredCount: 3, existingCount: 1 },
-                snapshot: emptySnapshot,
-              },
-            }
+  it('clears completion feedback after the shell toast finishes without changing dashboard content', async () => {
+    const rpc = {
+      call: vi.fn(async (_channel: string, endpoint: string) => {
+        if (endpoint === aiDailyRpcMethod('crawl')) {
+          return {
+            ok: true,
+            value: {
+              crawl: { discoveredCount: 3, existingCount: 1 },
+              snapshot: emptySnapshot,
+            },
           }
-          throw new Error(`unexpected endpoint: ${endpoint}`)
-        }),
-      } as unknown as ClientConnectionRpc
-      const controller = new DashboardController(rpc)
-      controller.store.set({ ...controller.getSnapshot(), snapshot: emptySnapshot })
+        }
+        throw new Error(`unexpected endpoint: ${endpoint}`)
+      }),
+    } as unknown as ClientConnectionRpc
+    const controller = new DashboardController(rpc)
+    controller.store.set({ ...controller.getSnapshot(), snapshot: emptySnapshot })
 
-      await controller.crawl('2026-09-06')
-      expect(controller.getSnapshot()).toMatchObject({
-        snapshot: emptySnapshot,
-        toast: { kind: 'crawl', discoveredCount: 3 },
-      })
+    await controller.crawl('2026-09-06')
+    expect(controller.getSnapshot()).toMatchObject({
+      snapshot: emptySnapshot,
+      toast: { kind: 'crawl', discoveredCount: 3 },
+    })
 
-      await vi.advanceTimersByTimeAsync(3_200)
-      expect(controller.getSnapshot().toast).toBeUndefined()
-      expect(controller.getSnapshot().snapshot).toEqual(emptySnapshot)
-      controller.dispose()
-    } finally {
-      vi.useRealTimers()
-    }
+    controller.inject().dismissToast()
+    expect(controller.getSnapshot().toast).toBeUndefined()
+    expect(controller.getSnapshot().snapshot).toEqual(emptySnapshot)
+    controller.dispose()
   })
 
   it('publishes completed articles while the remaining summary queue stays active', async () => {
@@ -315,24 +313,25 @@ describe('DashboardController background requests', () => {
     }
   })
 
-  it('does not duplicate an initial load when reopened while it is pending', async () => {
+  it('shares a pending load and its result across page mounts', async () => {
     const pending = deferred<unknown>()
     const rpc = {
       call: vi.fn(async () => await pending.promise),
     } as unknown as ClientConnectionRpc
     const controller = new DashboardController(rpc)
 
-    controller.open()
-    controller.close()
-    controller.open()
+    controller.ensureLoaded()
+    controller.ensureLoaded()
 
     expect(rpc.call).toHaveBeenCalledOnce()
-    expect(controller.getSnapshot()).toMatchObject({ open: true, activity: 'loading' })
+    expect(controller.getSnapshot()).toMatchObject({ activity: 'loading' })
 
     pending.resolve({ ok: true, value: emptySnapshot })
     await vi.waitFor(() => {
-      expect(controller.getSnapshot()).toMatchObject({ open: true, activity: undefined })
+      expect(controller.getSnapshot()).toMatchObject({ activity: undefined })
     })
+    controller.ensureLoaded()
+    expect(rpc.call).toHaveBeenCalledOnce()
   })
 
   it('closes an open article before loading an explicitly selected date', async () => {

@@ -4,11 +4,23 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent,
 } from 'react'
 import clsx from 'clsx'
 import {
-  IconCloseOutlineRegular,
+  Button,
+  HoverCard,
+  IconCheckCircleOutlineRegular,
+  IconChevronLeftOutlineRegular,
+  IconClockOutlineRegular,
+  FailureNotice,
+  IconDownloadOutlineRegular,
+  IconListPenOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconWarningOutlineRegular,
+  SegmentedTabs,
+  StateDot,
+  Tag,
+  Toast,
   LinkIconRegular,
   MarkdownText,
   type MarkdownLabels,
@@ -19,7 +31,6 @@ import type {
   PropsRuntime,
   TranslateNS,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {
   DashboardArticleDetail,
@@ -34,10 +45,14 @@ import { NewsIcon } from './NewsIcon.js'
 import css from './Dashboard.module.css'
 
 type DashboardActions = Omit<DashboardInjected, 'hooks'>
-type DashboardTriggerProps =
-  PropsRuntime<'sidebar.footer.action'> & InjectFace<DashboardInjected> & PropsLocale<typeof NS>
-type DashboardOverlayProps =
-  PropsRuntime<'shell.overlay'> & InjectFace<DashboardInjected> & PropsLocale<typeof NS>
+type DashboardPageProps = InjectFace<DashboardInjected> & PropsLocale<typeof NS>
+type DashboardStatusProps = InjectFace<Pick<DashboardInjected, 'hooks'>> & PropsLocale<typeof NS>
+type PanelProps = {
+  readonly state: DashboardState
+  readonly actions: DashboardActions
+  readonly t: TranslateNS<typeof NS>
+}
+type Pane = 'digest' | 'queue' | 'library'
 
 function sourceName(source: DashboardArticleItem['source'], t: TranslateNS<typeof NS>): string {
   if (source === 'aiera') return t('source.aiera')
@@ -63,13 +78,12 @@ function categoryName(category: DigestCategory, t: TranslateNS<typeof NS>): stri
   return t('category.other')
 }
 
-function OriginalLink({ url, compact = false, t }: {
+function OriginalLink({ url, t }: {
   readonly url: string
-  readonly compact?: boolean
   readonly t: TranslateNS<typeof NS>
 }) {
   return (
-    <a className={clsx(css.link, css.originalLink, compact && css.originalLinkCompact)} href={url} target="_blank" rel="noopener noreferrer">
+    <a className={css.link} href={url} target="_blank" rel="noopener noreferrer">
       <LinkIconRegular kind="url" size={12} />
       {t('article.original')}
     </a>
@@ -84,7 +98,7 @@ function ScoreBadge({ score, t }: {
     '--ai-daily-score-red-yellow': `${Math.min(100, Math.max(0, (score - 50) * 4))}%`,
     '--ai-daily-score-yellow-green': `${Math.min(100, Math.max(0, (score - 75) * 4))}%`,
   } as CSSProperties
-  return <span className={clsx(css.score, css.scoreValue)} style={style}>{t('article.score', { score })}</span>
+  return <span className={css.score} style={style}>{t('article.score', { score })}</span>
 }
 
 function DuplicateStatus({ count, t }: {
@@ -94,7 +108,7 @@ function DuplicateStatus({ count, t }: {
   return (
     <span className={css.duplicateStatus}>
       <small>{t('library.duplicates', { count })}</small>
-      <span className={clsx(css.score, css.scoreDuplicate)}>{t('article.duplicate')}</span>
+      <Tag tone="warning">{t('article.duplicate')}</Tag>
     </span>
   )
 }
@@ -108,7 +122,7 @@ function EarliestReportLink({ target, openArticle, includeTitle = false, t }: {
   return (
     <button
       type="button"
-      className={clsx(css.link, css.navigationLink)}
+      className={css.link}
       onClick={() => { void openArticle(target.id) }}
     >
       {includeTitle ? t('article.earliest', { title: target.title }) : t('article.earliestShort')}
@@ -134,7 +148,7 @@ function ReanalyzeButton({ article, reanalyzeArticle, state, t }: {
       }
       onClick={() => { void reanalyzeArticle(article.id) }}
     >
-      {active ? <span className={css.spinner} aria-hidden="true" /> : null}
+      {active ? <StateDot state="ongoing" size={14} /> : null}
       {t(active ? 'article.reanalyzing' : 'article.reanalyze')}
     </button>
   )
@@ -149,8 +163,7 @@ function displayTime(value: string | undefined, t: TranslateNS<typeof NS>): stri
   }).format(date)
 }
 
-function MarkdownContent({ className, text, t }: {
-  readonly className: string
+function MarkdownContent({ text, t }: {
   readonly text: string
   readonly t: TranslateNS<typeof NS>
 }) {
@@ -158,160 +171,147 @@ function MarkdownContent({ className, text, t }: {
     code: { copyLabel: t('markdown.copy'), copiedLabel: t('markdown.copied') },
     footnotes: t('markdown.footnotes'),
   }), [t])
-  return <div className={className}><MarkdownText text={text} labels={labels} /></div>
+  return <div className={css.markdown}><MarkdownText text={text} labels={labels} /></div>
 }
 
-/** Sidebar entry that opens the dashboard overlay. */
-export function DashboardTrigger({ open, setTrigger, useAiDaily, wide, t }: DashboardTriggerProps) {
-  const state = useAiDaily(snapshot => snapshot)
-  const running = state.operation !== undefined
+/** The sidebar keeps showing the task state when the page is not selected. */
+export function DashboardActivity({ useAiDaily, wide, t }: PropsRuntime<'sidebar.panellist.trailing'> & DashboardStatusProps) {
+  const running = useAiDaily(state => state.operation !== undefined)
+  if (!running) return null
   return (
-    <button
-      ref={setTrigger}
-      type="button"
-      className={clsx(css.trigger, !wide && css.triggerRail, running && css.triggerRunning)}
-      aria-label={t(running ? 'background.running' : 'open')}
-      aria-busy={running}
-      title={t(running ? 'background.running' : 'name')}
-      onClick={open}
-    >
-      <span className={css.triggerIcon} aria-hidden="true"><NewsIcon />{running ? <i /> : null}</span>
-      {wide ? <span className={css.triggerLabel}>{t('name')}</span> : null}
-      {wide && running ? <span className={css.triggerState} aria-hidden="true">{t('background.short')}</span> : null}
-    </button>
+    <span className={css.running} role="status" aria-label={t('background.running')}>
+      {wide ? t('background.short') : null}
+    </span>
   )
 }
 
-function EmptyState({ hasHistory, t }: {
-  readonly hasHistory: boolean
-  readonly t: TranslateNS<typeof NS>
+/** Completion feedback belongs to the shell so it survives panel changes. */
+export function DashboardToast({ useAiDaily, t, dismissToast }: DashboardStatusProps & Pick<DashboardInjected, 'dismissToast'>) {
+  const toast = useAiDaily(state => state.toast)
+  if (toast === undefined) return null
+  if (toast.kind === 'crawl') {
+    const text = toast.discoveredCount === 0
+      ? t('queue.crawlNoChanges')
+      : t('queue.crawlSuccess', { discovered: toast.discoveredCount })
+    return <Toast text={text} tone="success" onDone={dismissToast} />
+  }
+  if (toast.failedCount > 0) {
+    return <Toast text={t('queue.analysisFailures', { failed: toast.failedCount })} icon={<IconWarningOutlineRegular />} onDone={dismissToast} />
+  }
+  return <Toast text={t('queue.analysisSuccess', { processed: toast.processedCount })} tone="success" onDone={dismissToast} />
+}
+
+function EmptyState({ pane, title, description }: {
+  readonly pane: Pane
+  readonly title: string
+  readonly description: string
 }) {
+  const Icon = { digest: NewsIcon, queue: IconClockOutlineRegular, library: IconCheckCircleOutlineRegular }[pane]
   return (
     <div className={css.empty}>
-      <strong>{t(hasHistory ? 'empty.date.title' : 'empty.none.title')}</strong>
-      <span>{t(hasHistory ? 'empty.date.body' : 'empty.none.body')}</span>
+      <Icon size={30} />
+      <strong>{title}</strong>
+      <span>{description}</span>
     </div>
   )
 }
 
-function ArticleDetail({ article, actions, state, onClose, t }: {
-  readonly article: DashboardArticleDetail
-  readonly actions: DashboardActions
-  readonly state: DashboardState
-  readonly onClose: () => void
-  readonly t: TranslateNS<typeof NS>
-}) {
-  const closeRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { closeRef.current?.focus() }, [])
-  const stop = (event: MouseEvent<HTMLElement>): void => { event.stopPropagation() }
+function ArticleDetail({ article, actions, state, t }: PanelProps & { readonly article: DashboardArticleDetail }) {
+  const back = useRef<HTMLButtonElement>(null)
+  useEffect(() => { back.current?.focus({ preventScroll: true }) }, [])
   const duplicate = article.duplicateOfCount > 0
   return (
-    <div className={css.detailBackdrop} onClick={onClose}>
-      <article className={css.detail} onClick={stop}>
-        <header className={css.detailHead}>
-          <div>
-            <div className={clsx(css.meta, css.detailMeta)}>
-              <span>{sourceName(article.source, t)}</span>
-              {duplicate
-                ? <DuplicateStatus count={article.duplicateOfCount} t={t} />
-                : <span>{categoryName(article.category ?? 'other', t)}</span>}
-              {!duplicate && article.importanceScore !== undefined ? <ScoreBadge score={article.importanceScore} t={t} /> : null}
-              <span>{displayTime(article.publishedAt, t)}</span>
-            </div>
-            <h2 className={css.detailTitle}>{article.title}</h2>
+    <article className={css.reader} tabIndex={-1} aria-labelledby="ai-daily-article" onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.stopPropagation()
+        actions.dismissArticle()
+      }
+    }}>
+      <header className={css.toolbar}>
+        <Button ref={back} icon={<IconChevronLeftOutlineRegular size={16} />} onClick={actions.dismissArticle}>
+          {t('article.back')}
+        </Button>
+        <div className={css.rowFooterActions}>
+          <ReanalyzeButton article={article} reanalyzeArticle={actions.reanalyzeArticle} state={state} t={t} />
+          <OriginalLink url={article.url} t={t} />
+        </div>
+      </header>
+      <div className={css.readerScroll}>
+        <div className={css.prose}>
+          <div className={css.meta}>
+            <span>{sourceName(article.source, t)}</span>
+            {duplicate
+              ? <DuplicateStatus count={article.duplicateOfCount} t={t} />
+              : <Tag tone="info">{categoryName(article.category ?? 'other', t)}</Tag>}
+            {!duplicate && article.importanceScore !== undefined ? <ScoreBadge score={article.importanceScore} t={t} /> : null}
+            <span>{displayTime(article.publishedAt, t)}</span>
           </div>
-          <div className={css.detailActions}>
-            <button ref={closeRef} type="button" className={clsx(css.button, css.close)} aria-label={t('article.close')} onClick={onClose}><IconCloseOutlineRegular /></button>
-          </div>
-        </header>
-        {duplicate
-          ? (
+          <h1 id="ai-daily-article" className={css.detailTitle}>{article.title}</h1>
+          {duplicate ? (
             <section className={css.duplicateDetail}>
               <p>{t('article.duplicateDescription')}</p>
-              {article.duplicateTarget === undefined
-                ? null
+              {article.duplicateTarget === undefined ? null
                 : <EarliestReportLink target={article.duplicateTarget} openArticle={actions.openArticle} includeTitle t={t} />}
             </section>
-          )
-          : (
+          ) : (
             <>
-              {article.detailedSummary === undefined ? null : <MarkdownContent className={clsx(css.detailSummary, css.markdown)} text={article.detailedSummary} t={t} />}
-              <section className={css.detailSection}>
-                <h3>{t('article.why')}</h3>
-                {article.importanceReason === undefined ? null : <MarkdownContent className={clsx(css.detailSummary, css.markdown)} text={article.importanceReason} t={t} />}
-              </section>
+              {article.detailedSummary === undefined ? null : <MarkdownContent text={article.detailedSummary} t={t} />}
+              {article.importanceReason === undefined ? null : (
+                <section className={css.reason}>
+                  <h2>{t('article.why')}</h2>
+                  <MarkdownContent text={article.importanceReason} t={t} />
+                </section>
+              )}
             </>
           )}
-        <footer className={css.detailFooter}>
-          <span>{t('article.model', { provider: article.modelProvider, model: article.model })}</span>
-          <div className={css.rowFooterActions}>
-            <ReanalyzeButton article={article} reanalyzeArticle={actions.reanalyzeArticle} state={state} t={t} />
-            <OriginalLink url={article.url} t={t} />
-          </div>
-        </footer>
-      </article>
-    </div>
+          <footer className={css.detailFooter}>{t('article.model', { provider: article.modelProvider, model: article.model })}</footer>
+        </div>
+      </div>
+    </article>
   )
 }
 
-function DigestPanel({ state, actions, t }: {
-  readonly state: DashboardState
-  readonly actions: DashboardActions
-  readonly t: TranslateNS<typeof NS>
-}) {
+function DigestPanel({ state, actions, t }: PanelProps) {
   const [category, setCategory] = useState<DigestCategory>('all')
   const snapshot = state.snapshot
   const digest = snapshot?.digest
   const articles = digest?.articles.filter(article => category === 'all' || article.category === category) ?? []
   return (
-    <section className={css.panel}>
-      <header className={css.panelHead}>
-        <h2 id="ai-daily-title" className={css.panelTitle}>{t('digest.title')}</h2>
-        <input
-          className={css.date}
-          type="date"
-          aria-label={t('digest.date')}
-          value={digest?.date ?? ''}
-          disabled={state.activity !== undefined}
-          onChange={(event) => {
-            const value = event.currentTarget.value
-            if (value !== '') void actions.load(value)
-          }}
-        />
-      </header>
-      <div className={css.categoryTabs} role="tablist" aria-label={t('category.tabs')}>
+    <section className={clsx(css.panel, css.digest)} id="daily-digest" aria-label={t('digest.title')}>
+      <div className={css.filters} role="group" aria-label={t('category.tabs')}>
         {DIGEST_CATEGORIES.map(value => {
           const count = digest?.articles.filter(article => value === 'all' || article.category === value).length ?? 0
           return (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={category === value}
-              className={clsx(css.categoryTab, category === value && css.categoryTabActive)}
+            <Button
+              size="sm"
+              aria-pressed={category === value}
+              className={css.filter}
               key={value}
               onClick={() => { setCategory(value) }}
             >
-              <span>{categoryName(value, t)}</span>
-              <small>{count}</small>
-            </button>
+              {categoryName(value, t)}
+              <span className={css.count}>{count}</span>
+            </Button>
           )
         })}
       </div>
       {digest === undefined || digest.articles.length === 0
-        ? <EmptyState hasHistory={(snapshot?.totalProcessed ?? 0) > 0} t={t} />
+        ? <EmptyState pane="digest"
+            title={t(snapshot?.totalProcessed ? 'empty.date.title' : 'empty.none.title')}
+            description={t(snapshot?.totalProcessed ? 'empty.date.body' : 'empty.none.body')} />
         : articles.length === 0
-          ? <div className={css.empty}><strong>{t('empty.category.title')}</strong><span>{t('empty.category.body')}</span></div>
+          ? <EmptyState pane="digest" title={t('empty.category.title')} description={t('empty.category.body')} />
         : (
-          <ol className={css.list}>
+          <ol className={css.list} key={`${digest.date}-${category}`}>
             {articles.map((article, index) => (
-              <li className={css.row} key={article.id}>
+              <li className={clsx(css.row, css.item)} key={article.id}>
                 <button className={css.cardButton} type="button" onClick={() => { void actions.openArticle(article.id) }}>
-                  <div className={css.rowTop}>
+                  <span className={css.rowTop}>
                     <span className={css.rank}>{index + 1}</span>
-                    <h3 className={css.rowTitle}>{article.title}</h3>
+                    <span className={css.rowTitle}>{article.title}</span>
                     <ScoreBadge score={article.importanceScore} t={t} />
-                  </div>
-                  <p className={css.summary}>{article.summary}</p>
+                  </span>
+                  <span className={css.summary}>{article.summary}</span>
                 </button>
                 <div className={css.rowFooter}>
                   <div className={css.meta}><span>{sourceName(article.source, t)}</span><span>{displayTime(article.publishedAt, t)}</span></div>
@@ -328,105 +328,68 @@ function DigestPanel({ state, actions, t }: {
   )
 }
 
-function LibraryPanel({ state, actions, t }: {
-  readonly state: DashboardState
-  readonly actions: DashboardActions
-  readonly t: TranslateNS<typeof NS>
-}) {
-  const [summaryPreview, setSummaryPreview] = useState<{
-    readonly articleId: string
-    readonly summary: string
-    readonly left: number
-    readonly top: number
-    readonly width: number
-    readonly above: boolean
-  }>()
+function LibraryItem({ article, state, actions, t }: PanelProps & { readonly article: DashboardArticleItem }) {
+  const anchor = (
+    <div className={css.item}>
+      <button className={css.cardButton} type="button" onClick={() => { void actions.openArticle(article.id) }}>
+        <span className={css.rowTop}>
+          <span className={css.rowTitle}>{article.title}</span>
+          {article.duplicateOfCount > 0
+            ? <DuplicateStatus count={article.duplicateOfCount} t={t} />
+            : article.importanceScore === undefined ? null : <ScoreBadge score={article.importanceScore} t={t} />}
+        </span>
+      </button>
+      <div className={css.rowFooter}>
+        <div className={css.meta}>
+          {article.category === undefined ? null : <Tag tone="info">{categoryName(article.category, t)}</Tag>}
+          <span>{t('library.badge')}</span>
+          <span>{sourceName(article.source, t)}</span>
+          <span>{t('library.analyzed', { time: displayTime(article.processedAt, t) })}</span>
+        </div>
+        <div className={css.rowFooterActions}>
+          {article.duplicateTarget === undefined ? null
+            : <EarliestReportLink target={article.duplicateTarget} openArticle={actions.openArticle} t={t} />}
+          <ReanalyzeButton article={article} reanalyzeArticle={actions.reanalyzeArticle} state={state} t={t} />
+          <OriginalLink url={article.url} t={t} />
+        </div>
+      </div>
+    </div>
+  )
+  if (!article.summary) return anchor
+  return (
+    <HoverCard
+      anchor={anchor}
+      variant="preview"
+      openDelayMs={300}
+      disabled={state.selected !== undefined}
+      content={<div className={css.preview}>{article.summary}</div>}
+    />
+  )
+}
+
+function LibraryPanel({ state, actions, t }: PanelProps) {
   const snapshot = state.snapshot
   const articles = snapshot?.articles ?? []
-  const showSummary = (element: HTMLElement, article: DashboardArticleItem): void => {
-    if (article.summary === undefined) {
-      setSummaryPreview(undefined)
-      return
-    }
-    const rect = element.getBoundingClientRect()
-    const width = Math.min(Math.max(rect.width - 24, 240), 420, window.innerWidth - 24)
-    const left = Math.min(Math.max(rect.left + 12, 12), window.innerWidth - width - 12)
-    const above = window.innerHeight - rect.bottom < 160 && rect.top > 160
-    setSummaryPreview({
-      articleId: article.id,
-      summary: article.summary,
-      left,
-      top: above ? rect.top - 8 : rect.bottom + 8,
-      width,
-      above,
-    })
-  }
   return (
-    <section className={css.panel}>
+    <section className={clsx(css.panel, css.library)} id="daily-library" aria-label={t('library.title')}>
       <header className={css.panelHead}>
-        <h2 className={css.panelTitle}>{t('library.title')}</h2>
-        <span className={css.score}>{t('library.count', { count: snapshot?.totalProcessed ?? 0 })}</span>
+        <h2>{t('library.title')}</h2>
+        <Tag tone="neutral">{t('library.count', { count: snapshot?.totalProcessed ?? 0 })}</Tag>
       </header>
       {articles.length === 0
-        ? <EmptyState hasHistory={false} t={t} />
+        ? <EmptyState pane="library" title={t('empty.none.title')} description={t('empty.none.body')} />
         : (
-          <ul className={css.list}>
+          <ul className={css.list} key={snapshot?.digest.date}>
             {articles.map(article => (
-              <li
-                className={clsx(css.row, css.libraryRow)}
-                key={article.id}
-                onMouseEnter={event => { showSummary(event.currentTarget, article) }}
-                onMouseLeave={() => { setSummaryPreview(undefined) }}
-              >
-                <button
-                  className={css.cardButton}
-                  type="button"
-                  aria-describedby={summaryPreview?.articleId === article.id ? 'ai-daily-library-summary-preview' : undefined}
-                  onFocus={event => { showSummary(event.currentTarget, article) }}
-                  onBlur={() => { setSummaryPreview(undefined) }}
-                  onClick={() => { void actions.openArticle(article.id) }}
-                >
-                  <div className={css.rowTop}>
-                    <h3 className={css.rowTitle}>{article.title}</h3>
-                    {article.duplicateOfCount > 0
-                      ? <DuplicateStatus count={article.duplicateOfCount} t={t} />
-                      : article.importanceScore === undefined ? null : <ScoreBadge score={article.importanceScore} t={t} />}
-                  </div>
-                </button>
-                <div className={css.rowFooter}>
-                  <div className={css.meta}>
-                    {article.category === undefined ? null : <span className={css.categoryBadge}>{categoryName(article.category, t)}</span>}
-                    <span className={css.readBadge}>{t('library.badge')}</span>
-                    <span>{sourceName(article.source, t)}</span>
-                    <span>{t('library.analyzed', { time: displayTime(article.processedAt, t) })}</span>
-                  </div>
-                  <div className={css.rowFooterActions}>
-                    {article.duplicateTarget === undefined
-                      ? null
-                      : <EarliestReportLink target={article.duplicateTarget} openArticle={actions.openArticle} t={t} />}
-                    <ReanalyzeButton article={article} reanalyzeArticle={actions.reanalyzeArticle} state={state} t={t} />
-                    <OriginalLink url={article.url} compact t={t} />
-                  </div>
-                </div>
+              <li className={css.row} key={article.id}>
+                <LibraryItem article={article} state={state} actions={actions} t={t} />
               </li>
             ))}
           </ul>
         )}
       {snapshot !== undefined && articles.length < snapshot.totalProcessed
-        ? <button type="button" className={clsx(css.button, css.more)} disabled={state.activity !== undefined || state.operation !== undefined} onClick={() => { void actions.loadMore() }}>{t('library.more')}</button>
+        ? <Button size="sm" className={css.more} disabled={state.activity !== undefined || state.operation !== undefined} onClick={() => { void actions.loadMore() }}>{t('library.more')}</Button>
         : null}
-      {summaryPreview === undefined
-        ? null
-        : (
-          <div
-            id="ai-daily-library-summary-preview"
-            className={clsx(css.summaryPreview, summaryPreview.above && css.summaryPreviewAbove)}
-            role="tooltip"
-            style={{ left: summaryPreview.left, top: summaryPreview.top, width: summaryPreview.width }}
-          >
-            {summaryPreview.summary}
-          </div>
-        )}
     </section>
   )
 }
@@ -456,10 +419,10 @@ function QueueRow({ article, state, t }: {
   )
   return (
     <li className={clsx(css.queueRow, article.status === 'failed' && css.queueRowFailed, active && css.queueRowActive)}>
-      <div className={css.queueRowTop}>
+      <div className={css.rowTop}>
         <h3>{article.title}</h3>
         <span className={clsx(css.queueState, article.status === 'failed' && !active && css.queueStateFailed)}>
-          {active ? <span className={css.queueWave} aria-hidden="true"><i /><i /><i /></span> : null}
+          {active ? <StateDot state="ongoing" size={14} /> : null}
           {active
             ? queueProgressLabel(phase, t)
             : queued
@@ -469,58 +432,36 @@ function QueueRow({ article, state, t }: {
       </div>
       {article.excerpt === undefined ? null : <p className={css.queueExcerpt}>{article.excerpt}</p>}
       {article.status === 'failed' ? <p className={css.queueError}>{article.error}</p> : null}
-      <div className={css.queueFooter}>
+      <div className={css.rowFooter}>
         <div className={css.meta}>
           <span>{sourceName(article.source, t)}</span>
           <span>{displayTime(article.publishedAt, t)}</span>
         </div>
-        <a className={clsx(css.link, css.originalLinkCompact)} href={article.url} target="_blank" rel="noopener noreferrer">
-          <LinkIconRegular kind="url" size={12} />{t('article.original')}
-        </a>
+        <OriginalLink url={article.url} t={t} />
       </div>
       {active ? <span className={css.queueProgress} aria-hidden="true" /> : null}
     </li>
   )
 }
 
-function QueuePanel({ state, actions, t }: {
-  readonly state: DashboardState
-  readonly actions: DashboardActions
-  readonly t: TranslateNS<typeof NS>
-}) {
+function QueuePanel({ state, t }: PanelProps) {
   const snapshot = state.snapshot
   const queue = snapshot?.queue ?? []
-  const pendingCount = queue.filter(article => article.status === 'pending').length
-  const selectedDate = snapshot?.digest.date
-  const busy = state.operation !== undefined || state.activity !== undefined
   const crawling = state.operation === 'crawl'
   return (
-    <section className={clsx(css.panel, css.queuePanel)}>
-      <header className={clsx(css.panelHead, css.queueHead)}>
-        <div className={css.queueHeading}>
-          <h2 className={css.panelTitle}>{t('queue.title')}</h2>
-          <span className={css.score}>{t('queue.count', { count: snapshot?.totalQueued ?? 0 })}</span>
-        </div>
-        <div className={css.queueActions}>
-          <button type="button" className={css.button} disabled={busy} onClick={() => { void actions.crawl(selectedDate) }}>
-            {t(crawling ? 'queue.crawling' : 'queue.crawl')}
-          </button>
-          <button type="button" className={clsx(css.button, css.buttonPrimary)} disabled={busy || pendingCount === 0} onClick={() => { void actions.summarize(selectedDate) }}>
-            {t(state.operation === 'summarize' ? 'queue.summarizing' : 'queue.summarize')}
-          </button>
-          <button type="button" className={css.button} disabled={busy || (snapshot?.totalFailed ?? 0) === 0} onClick={() => { void actions.retryFailures(selectedDate) }}>
-            {t(state.operation === 'retry-failures' ? 'queue.retrying' : 'queue.retryFailures')}
-          </button>
-        </div>
+    <section className={clsx(css.panel, css.queue)} id="daily-queue" aria-label={t('queue.title')}>
+      <header className={css.panelHead}>
+        <h2>{t('queue.title')}</h2>
+        <Tag tone="neutral">{t('queue.count', { count: snapshot?.totalQueued ?? 0 })}</Tag>
       </header>
       {queue.length === 0 && !crawling
-        ? <div className={css.empty}><strong>{t('queue.empty.title')}</strong><span>{t('queue.empty.body')}</span></div>
+        ? <EmptyState pane="queue" title={t('queue.empty.title')} description={t('queue.empty.body')} />
         : (
-          <ul className={css.list}>
+          <ul className={css.list} key={snapshot?.digest.date}>
             {crawling
               ? (
                 <li className={css.queueCrawl} role="status" aria-live="polite">
-                  <span className={css.queueWave} aria-hidden="true"><i /><i /><i /></span>
+                  <StateDot state="ongoing" size={14} />
                   <span>{t('queue.crawling')}</span>
                 </li>
               )
@@ -532,106 +473,115 @@ function QueuePanel({ state, actions, t }: {
   )
 }
 
-function SkeletonPanel() {
-  return (
-    <section className={clsx(css.panel, css.skeletonPanel)} aria-hidden="true">
-      <header className={css.panelHead}>
-        <span className={clsx(css.skeleton, css.skeletonHeading)} />
-        <span className={clsx(css.skeleton, css.skeletonControl)} />
-      </header>
-      <div className={css.skeletonRows}>
-        {[0, 1, 2, 3].map(index => (
-          <div className={css.skeletonRow} key={index}>
-            <span className={clsx(css.skeleton, css.skeletonTitle)} />
-            <span className={clsx(css.skeleton, css.skeletonLine)} />
-            <span className={clsx(css.skeleton, css.skeletonLine, css.skeletonLineShort)} />
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function InitialLoading({ t }: { readonly t: TranslateNS<typeof NS> }) {
-  return (
-    <div className={css.loading} role="status" aria-live="polite">
-      <div className={css.loadingLabel}><span className={css.spinner} aria-hidden="true" />{t('loading')}</div>
-      <div className={css.grid}><SkeletonPanel /><div className={css.rightColumn}><SkeletonPanel /><SkeletonPanel /></div></div>
-    </div>
-  )
-}
-
-/** Full dashboard rendered in the layout's additive overlay seat. */
-export function DashboardOverlay(props: DashboardOverlayProps) {
-  const { close, dismissArticle, dismissMessage, t, useAiDaily } = props
-  const actions: DashboardActions = props
-  const state = useAiDaily(snapshot => snapshot)
-  const closeRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (!state.open) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    closeRef.current?.focus()
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      if (state.selected !== undefined) dismissArticle()
-      else close()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = previousOverflow
-    }
-  }, [close, dismissArticle, state.open, state.selected])
-
-  if (!state.open) return null
+function PageHeader({ state, actions, t }: PanelProps) {
   const snapshot = state.snapshot
-  const busy = state.activity !== undefined || state.operation !== undefined
-  const closeDashboard = (): void => { close() }
-  const toast = state.toast === undefined
-    ? undefined
-    : state.toast.kind === 'crawl'
-      ? state.toast.discoveredCount === 0
-        ? t('queue.crawlNoChanges')
-        : t('queue.crawlSuccess', { discovered: state.toast.discoveredCount })
-      : state.toast.failedCount === 0
-        ? t('queue.analysisSuccess', { processed: state.toast.processedCount })
-        : t('queue.analysisFailures', { failed: state.toast.failedCount })
+  const date = snapshot?.digest.date
+  const busy = !snapshot || state.operation !== undefined || state.activity !== undefined
   return (
-    <div className={css.backdrop} onClick={closeDashboard}>
-      <section className={css.dialog} role="dialog" aria-modal="true" aria-labelledby="ai-daily-title" onClick={(event) => { event.stopPropagation() }}>
-        {state.selected === undefined
-          ? <button ref={closeRef} type="button" className={clsx(css.button, css.close, css.dialogClose)} aria-label={t('close')} onClick={closeDashboard}><IconCloseOutlineRegular /></button>
+    <header className={css.toolbar}>
+      <div className={css.heading}>
+        <h1>{t('name')}</h1>
+        <input
+          className={css.date}
+          type="date"
+          aria-label={t('digest.date')}
+          value={date ?? ''}
+          disabled={!snapshot || state.activity !== undefined}
+          onChange={event => {
+            const value = event.currentTarget.value
+            if (value !== '') void actions.load(value)
+          }}
+        />
+        {snapshot && state.activity === 'loading'
+          ? <span role="status" aria-label={t('loading')}><StateDot state="ongoing" size={16} /></span>
           : null}
-        <main className={css.main} aria-busy={busy}>
-          {state.error !== undefined
-            ? (
-              <div className={clsx(css.message, css.messageError)} role="alert">
-                <span>{state.error === '' ? t('error.generic') : state.error}</span><button type="button" aria-label={t('message.dismiss')} onClick={dismissMessage}><IconCloseOutlineRegular /></button>
-              </div>
-            )
-            : null}
-          {toast === undefined
-            ? null
-            : (
-              <div className={clsx(css.message, css.toast)} role="status" aria-live="polite">
-                <span>{toast}</span><button type="button" aria-label={t('message.dismiss')} onClick={dismissMessage}><IconCloseOutlineRegular /></button>
-              </div>
-            )}
-          {state.activity === 'loading' && snapshot === undefined
-            ? <InitialLoading t={t} />
-            : (
-              <div className={css.grid}>
-                <DigestPanel state={state} actions={actions} t={t} />
-                <div className={css.rightColumn}>
-                  <QueuePanel state={state} actions={actions} t={t} />
-                  <LibraryPanel state={state} actions={actions} t={t} />
-                </div>
-              </div>
-            )}
-        </main>
-        {state.selected === undefined ? null : <ArticleDetail article={state.selected} actions={actions} state={state} onClose={dismissArticle} t={t} />}
-      </section>
-    </div>
+      </div>
+      <div className={css.operations}>
+        <Button
+          variant="outline"
+          icon={<IconDownloadOutlineRegular size={16} />}
+          disabled={busy}
+          onClick={() => { void actions.crawl(date) }}
+        >
+          {t(state.operation === 'crawl' ? 'queue.crawling' : 'queue.crawl')}
+        </Button>
+        <Button
+          variant="primary"
+          icon={<IconListPenOutlineRegular size={16} />}
+          disabled={busy || !snapshot?.queue.some(article => article.status === 'pending')}
+          onClick={() => { void actions.summarize(date) }}
+        >
+          {t(state.operation === 'summarize' ? 'queue.summarizing' : 'queue.summarize')}
+        </Button>
+        <Button
+          icon={<IconRefreshOutlineRegular size={16} />}
+          disabled={busy || !snapshot?.totalFailed}
+          onClick={() => { void actions.retryFailures(date) }}
+        >
+          {t(state.operation === 'retry-failures' ? 'queue.retrying' : 'queue.retryFailures')}
+        </Button>
+      </div>
+    </header>
+  )
+}
+
+/** Full workspace selected by the native Harness sidebar. */
+export function DashboardPage(props: DashboardPageProps) {
+  const { ensureLoaded, dismissMessage, t, useAiDaily } = props
+  const state = useAiDaily(snapshot => snapshot)
+  const [pane, setPane] = useState<Pane>('digest')
+  const lastFocus = useRef<HTMLElement | null>(null)
+  const selected = state.selected
+  const panelProps = { state, actions: props, t }
+  useEffect(ensureLoaded, [ensureLoaded])
+  useEffect(() => {
+    if (!selected) lastFocus.current?.focus({ preventScroll: true })
+  }, [selected])
+
+  return (
+    <section className={css.page} aria-label={t('name')}>
+      {state.error !== undefined && (
+        <FailureNotice
+          className={css.error}
+          message={state.error || t('error.generic')}
+          retryLabel={t(state.snapshot ? 'message.dismiss' : 'retry')}
+          onRetry={state.snapshot ? dismissMessage : ensureLoaded}
+        />
+      )}
+      <div
+        className={css.workspace}
+        hidden={selected !== undefined}
+        onFocusCapture={event => { lastFocus.current = event.target }}
+      >
+        <PageHeader {...panelProps} />
+        {!state.snapshot ? (
+          state.error === undefined && (
+            <div className={css.loading} role="status" aria-label={t('loading')}>
+              <StateDot state="ongoing" size={22} />
+            </div>
+          )
+        ) : (
+          <>
+            <SegmentedTabs<Pane>
+              className={css.views}
+              label={t('sections')}
+              value={pane}
+              onChange={setPane}
+              items={[
+                { id: 'daily-tab-digest', panelId: 'daily-digest', value: 'digest', label: t('digest.title') },
+                { id: 'daily-tab-queue', panelId: 'daily-queue', value: 'queue', label: t('sections.queue') },
+                { id: 'daily-tab-library', panelId: 'daily-library', value: 'library', label: t('sections.library') },
+              ]}
+            />
+            <div className={css.grid} data-pane={pane}>
+              <DigestPanel {...panelProps} />
+              <QueuePanel {...panelProps} />
+              <LibraryPanel {...panelProps} />
+            </div>
+          </>
+        )}
+      </div>
+      {selected && <ArticleDetail {...panelProps} article={selected} key={selected.id} />}
+    </section>
   )
 }

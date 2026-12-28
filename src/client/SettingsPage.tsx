@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo } from 'react'
-import { IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconRefreshOutlineRegular, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -50,7 +50,6 @@ export function SettingsPage(props: SettingsPageProps) {
   const sourceLegendId = useId()
   const modelLabelId = useId()
   const effortLabelId = useId()
-  const researchLabelId = useId()
   const researchDescriptionId = useId()
   const concurrencyLabelId = useId()
   const concurrencyDescriptionId = useId()
@@ -139,12 +138,11 @@ export function SettingsPage(props: SettingsPageProps) {
                             if (event.key === 'Enter') { event.preventDefault(); props.testJiqizhixin() }
                           }}
                         />
-                        <button
-                          type="button"
-                          className={css.reload}
+                        <Button
+                          variant="toolbar"
                           disabled={controlsDisabled || state.jiqizhixin?.running}
                           onClick={props.testJiqizhixin}
-                        >{t(state.jiqizhixin?.running ? 'settings.token.testing' : 'settings.token.test')}</button>
+                        >{t(state.jiqizhixin?.running ? 'settings.token.testing' : 'settings.token.test')}</Button>
                       </div>
                       <small
                         id={tokenFeedbackId}
@@ -163,18 +161,12 @@ export function SettingsPage(props: SettingsPageProps) {
                     </div>
                   ) : null}
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  aria-label={label}
-                  className={css.switch}
-                  data-active={enabled ? 'true' : undefined}
+                <Switch
+                  label={label}
+                  checked={enabled}
                   disabled={controlsDisabled}
-                  onClick={() => { setSourceEnabled(source, !enabled) }}
-                >
-                  <span className={css.thumb} />
-                </button>
+                  onChange={next => { setSourceEnabled(source, next) }}
+                />
               </div>
             )
           })}
@@ -206,22 +198,16 @@ export function SettingsPage(props: SettingsPageProps) {
         </div>
         <div className={css.researchRow}>
           <span className={css.sourceCopy}>
-            <strong id={researchLabelId}>{t('settings.research.title')}</strong>
+            <strong>{t('settings.research.title')}</strong>
             <small id={researchDescriptionId}>{t('settings.research.description')}</small>
           </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings?.webSearchEnabled ?? false}
-            aria-labelledby={researchLabelId}
-            aria-describedby={researchDescriptionId}
-            className={css.switch}
-            data-active={settings?.webSearchEnabled ? 'true' : undefined}
+          <Switch
+            label={t('settings.research.title')}
+            describedBy={researchDescriptionId}
+            checked={settings?.webSearchEnabled ?? false}
             disabled={controlsDisabled}
-            onClick={() => { setWebSearchEnabled(!settings?.webSearchEnabled) }}
-          >
-            <span className={css.thumb} />
-          </button>
+            onChange={setWebSearchEnabled}
+          />
         </div>
         <div className={css.fields}>
           <label className={css.field}>
@@ -265,15 +251,14 @@ export function SettingsPage(props: SettingsPageProps) {
               </label>
             )
             : null}
-          <button
-            type="button"
-            className={css.reload}
+          <Button
+            variant="toolbar"
+            icon={<IconRefreshOutlineRegular size={16} />}
             disabled={state.catalogStatus === 'loading'}
             onClick={loadCatalog}
           >
-            <IconRefreshOutlineRegular />
             {t('settings.model.reload')}
-          </button>
+          </Button>
         </div>
 
         {state.catalogStatus === 'loading'
